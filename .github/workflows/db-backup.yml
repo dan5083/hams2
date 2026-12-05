@@ -8,7 +8,7 @@ on:
 env:
   HEROKU_APP: hams-2
   S3_BUCKET: hastl-hams2-backups # change to your bucket name
-  AWS_DEFAULT_REGION: eu-west-2
+  AWS_DEFAULT_REGION: eu-north-1
 
 jobs:
   backup:
