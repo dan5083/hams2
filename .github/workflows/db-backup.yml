@@ -1,0 +1,56 @@
+name: Database backup to S3
+
+on:
+  schedule:
+    - cron: "30 3 * * *" # 03:30 UTC daily, after Heroku's 02:00 Europe/London backup
+  workflow_dispatch: # lets you run it by hand from the Actions tab
+
+env:
+  HEROKU_APP: hams-2
+  S3_BUCKET: hastl-hams2-backups # change to your bucket name
+  AWS_DEFAULT_REGION: eu-west-2
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install Heroku CLI
+        run: curl -fsSL https://cli-assets.heroku.com/install.sh | sh
+
+      - name: Check today's Heroku backup completed
+        env:
+          HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
+        run: |
+          heroku pg:backups:info --app "$HEROKU_APP" | tee info.txt
+          grep -q "Status:.*Completed" info.txt
+          grep -q "Finished at:.*$(date -u +%F)" info.txt
+
+      - name: Download latest backup
+        env:
+          HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
+        run: |
+          heroku pg:backups:download --app "$HEROKU_APP" --output latest.dump
+          # Sanity checks: Postgres custom-format header, and not suspiciously small
+          head -c 5 latest.dump | grep -q PGDMP
+          test "$(stat -c %s latest.dump)" -gt 100000
+          ls -lh latest.dump
+
+      - name: Encrypt
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          gpg --batch --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
+              --symmetric --cipher-algo AES256 --output latest.dump.gpg latest.dump
+          rm latest.dump
+
+      - name: Upload to S3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          TODAY="$(date -u +%F)"
+          aws s3 cp latest.dump.gpg "s3://$S3_BUCKET/db/daily/hams2-$TODAY.dump.gpg"
+          if [ "$(date -u +%d)" = "01" ]; then
+            aws s3 cp latest.dump.gpg "s3://$S3_BUCKET/db/monthly/hams2-$TODAY.dump.gpg"
+          fi
