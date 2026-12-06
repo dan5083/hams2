@@ -1,13 +1,13 @@
 name: Database backup to S3
 
+# Triggered nightly at 03:30 UTC by a Heroku Scheduler job on hams-2
+# (after Heroku's own 02:00 Europe/London backup), or by hand from the Actions tab.
 on:
-  schedule:
-    - cron: "30 3 * * *" # 03:30 UTC daily, after Heroku's 02:00 Europe/London backup
-  workflow_dispatch: # lets you run it by hand from the Actions tab
+  workflow_dispatch:
 
 env:
   HEROKU_APP: hams-2
-  S3_BUCKET: hastl-hams2-backups # change to your bucket name
+  S3_BUCKET: hastl-hams2-backups
   AWS_DEFAULT_REGION: eu-north-1
 
 jobs:
