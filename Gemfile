@@ -8,7 +8,7 @@ gem "rails", "~> 8.0.2"
 gem "propshaft"
 
 # Use postgresql as the database for Active Record
-gem "pg", "~> 1.1"
+gem "pg", "~> 1.6"
 
 gem "solid_queue"
 
