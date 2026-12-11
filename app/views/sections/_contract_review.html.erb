@@ -33,7 +33,6 @@
           <tr class="<%= trust[:bar] %>">
             <td colspan="6" class="px-4 py-2">
               <span class="text-sm font-bold"><%= trust[:heading] %> (<%= jobs.length %>)</span>
-              <span class="text-xs ml-2"><%= trust[:hint] %></span>
             </td>
           </tr>
           <% jobs.each do |job| %>
@@ -80,7 +79,6 @@
       <% trust = SectionsHelper::CONTRACT_REVIEW_TRUST.fetch(key) %>
       <div class="rounded-lg px-4 py-2 <%= trust[:bar] %>">
         <div class="text-sm font-bold"><%= trust[:heading] %> (<%= jobs.length %>)</div>
-        <div class="text-xs"><%= trust[:hint] %></div>
       </div>
       <% jobs.each do |job| %>
         <%= link_to works_order_path(job.wo), class: "block bg-white rounded-lg shadow p-4 #{board_row_class(job)}" do %>

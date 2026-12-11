@@ -13,23 +13,19 @@ module SectionsHelper
   CONTRACT_REVIEW_TRUST = {
     new_no_drawing: {
       label: "New part · no drawing", heading: "New parts — no drawing",
-      pill: "bg-red-100 text-red-800", bar: "bg-red-50 text-red-900", border: "border-red-400",
-      hint: "Never released and nothing on file to check the route against. Check process, thickness, masking and price against the PO line by line."
+      pill: "bg-red-100 text-red-800", bar: "bg-red-50 text-red-900", border: "border-red-400"
     },
     new_drawing: {
       label: "New part · drawing", heading: "New parts — drawing on file",
-      pill: "bg-orange-100 text-orange-800", bar: "bg-orange-50 text-orange-900", border: "border-orange-400",
-      hint: "Never released. Check the route and thickness against the drawing."
+      pill: "bg-orange-100 text-orange-800", bar: "bg-orange-50 text-orange-900", border: "border-orange-400"
     },
     repeat_no_drawing: {
       label: "Repeat · no drawing", heading: "Repeats — no drawing",
-      pill: "bg-yellow-100 text-yellow-800", bar: "bg-yellow-50 text-yellow-900", border: "border-yellow-400",
-      hint: "Released before, but there is no drawing on the part. Check issue, quantity and price against the PO."
+      pill: "bg-yellow-100 text-yellow-800", bar: "bg-yellow-50 text-yellow-900", border: "border-yellow-400"
     },
     repeat: {
       label: "Repeat", heading: "Repeats",
-      pill: "bg-green-100 text-green-800", bar: "bg-green-50 text-green-900", border: "border-green-400",
-      hint: "Released before, drawing on file. Check issue, quantity and price against the PO."
+      pill: "bg-green-100 text-green-800", bar: "bg-green-50 text-green-900", border: "border-green-400"
     }
   }.freeze
 
@@ -97,9 +93,12 @@ module SectionsHelper
     when "pending"  then bits << content_tag(:span, "checking…", class: "text-blue-700") if part.route_check_running?
     when "failed"   then bits << content_tag(:span, "check failed", class: "text-red-700")
     end
-    if link && (part.route_check_status == "proposed" || !part.route_checked?)
-      label = part.route_check_status == "proposed" ? "open" : (part.has_files? ? "check route" : "add drawing")
-      bits << link_to(label, part_path(part, anchor: "route-check"), class: "text-blue-600 underline")
+    # Links only where there is something to do there: a result to read, or
+    # no drawing to check against yet.
+    if link && part.route_check_status == "proposed"
+      bits << link_to("open", part_path(part, anchor: "route-check"), class: "text-blue-600 underline")
+    elsif link && !part.route_checked? && !part.has_files?
+      bits << link_to("add drawing", part_path(part, anchor: "route-check"), class: "text-blue-600 underline")
     end
     return if bits.empty?
     content_tag :div, safe_join(bits, " · "), class: "mt-1 text-xs"
@@ -107,7 +106,7 @@ module SectionsHelper
 
   def trust_pill(key)
     t = CONTRACT_REVIEW_TRUST.fetch(key)
-    content_tag :span, t[:label], title: t[:hint],
+    content_tag :span, t[:label],
       class: "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold whitespace-nowrap #{t[:pill]}"
   end
 
