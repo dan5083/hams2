@@ -85,8 +85,6 @@ module SectionsHelper
       on = (Time.zone.parse(stamp["at"].to_s).strftime("%d %b") rescue nil)
       bits << content_tag(:span, "✓ #{stamp['regenerated'] ? 'regenerated' : 'route checked'} #{on}".strip,
                           class: "text-green-700", title: "Against: #{stamp['against']} · by #{stamp['by']}")
-    elsif part.ai_clone?
-      bits << content_tag(:span, "assistant-created, route not checked", class: "text-red-700")
     end
     case part.route_check_status
     when "proposed" then bits << content_tag(:span, "check result waiting", class: "font-semibold text-blue-700")
