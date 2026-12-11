@@ -1,4 +1,8 @@
 class Part < ApplicationRecord
+  # Drawing / specification check that proposes, and on acceptance rebuilds,
+  # the route of a part created without a drawing. See the concern.
+  include PartRouteCheck
+
   # Set by PartsController#create when copying; library_text_deviations
   # accepts the source part's text for an op as well as the library's.
   attr_accessor :copied_from

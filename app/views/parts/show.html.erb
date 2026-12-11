@@ -288,6 +288,8 @@
     </div>
   </div>
 
+  <%= render "parts/route_check", part: @part %>
+
   <!-- Processing Configuration Summary (only show if not locked and has configuration) -->
   <% if !@part.locked_for_editing? && @part.operation_selection.any? %>
     <div class="bg-white shadow rounded-lg p-6 mb-6">

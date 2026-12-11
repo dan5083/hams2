@@ -29,6 +29,11 @@
     # both. id: nil on the hidden fields: there's one per form, and a dozen
     # forms on the page.
     as_actor = Current.actor&.to_global_id.to_s
+    # Contract review trust class (SectionsHelper) - nil once the review is
+    # signed. Carried from the queue onto this page: banner under the header
+    # and a pill on the floating card, so it is on screen at the checklist.
+    review_trust_key = works_order_review_trust(@works_order)
+    review_trust     = review_trust_key && SectionsHelper::CONTRACT_REVIEW_TRUST.fetch(review_trust_key)
   %>
 
   <div class="flex justify-between items-center mb-6">
@@ -125,6 +130,14 @@
           <% end %>
         </div>
       <% end %>
+    </div>
+  <% end %>
+
+  <% if review_trust %>
+    <div class="mb-4 rounded-lg border-2 <%= review_trust[:border] %> <%= review_trust[:bar] %> px-4 py-3" id="review-trust-banner">
+      <p class="text-sm font-bold uppercase tracking-wide">Contract review · <%= review_trust[:heading] %></p>
+      <p class="text-sm mt-0.5"><%= review_trust[:hint] %></p>
+      <%= route_check_note(@works_order.part) %>
     </div>
   <% end %>
 
@@ -234,6 +247,9 @@
     <div class="mt-1 text-base text-gray-600">
       Qty <span class="font-semibold text-gray-800"><%= @works_order.quantity %></span>
     </div>
+    <% if review_trust %>
+      <div class="mt-2"><%= trust_pill(review_trust_key) %></div>
+    <% end %>
     <%# Specified thicknesses (parts.specified_thicknesses, free text from the
         drawing/spec) - what the operator is aiming for, on screen while the
         record is scrolled. Omitted when the part has none recorded. %>

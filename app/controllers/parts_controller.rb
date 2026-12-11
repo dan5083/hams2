@@ -3,7 +3,8 @@ class PartsController < ApplicationController
                                   :insert_operation, :reorder_operation, :delete_operation,
                                   :update_locked_operation, :search_operations,
                                   :search_alternates, :add_alternate, :remove_alternate, :update_alternate,
-                                  :upload_file, :delete_file, :download_file]
+                                  :upload_file, :delete_file, :download_file,
+                                  :request_route_check, :accept_route_check, :dismiss_route_check]
 
   def index
     @parts = Part.includes(:customer)
@@ -824,6 +825,60 @@ end
       Rails.logger.error "Download error: #{e.class} - #{e.message}"
       redirect_to @part, alert: "Download failed: #{e.message}"
     end
+  end
+
+  # --- Route check ----------------------------------------------------------
+  # Check the part's route against its drawing and/or pasted specification
+  # text. PartRouteCheckJob proposes; nothing on the part changes until the
+  # proposal is accepted here. See PartRouteCheck (model concern).
+  #
+  # Routes (inside `resources :parts do ... member do`):
+  #   post  :request_route_check
+  #   patch :accept_route_check
+  #   patch :dismiss_route_check
+
+  def request_route_check
+    spec     = params[:spec_text].to_s.strip
+    withhold = params[:withhold_files] == "1"
+
+    if params[:file].present? && !@part.upload_file(params[:file])
+      redirect_to part_path(@part, anchor: "route-check"), alert: "Failed to upload: #{@part.errors.full_messages.join(', ')}"
+      return
+    end
+
+    readable = withhold ? [] : @part.route_check_file_candidates
+    if spec.blank? && readable.empty?
+      redirect_to part_path(@part, anchor: "route-check"),
+                  alert: (withhold ? "With the files withheld, paste the specification text to check against." :
+                                     "Attach a drawing (PDF or image) or paste the specification text. DWG/DXF files can't be read.")
+      return
+    end
+
+    run_id = @part.start_route_check!(user: Current.user, spec_text: spec, withhold_files: withhold)
+    PartRouteCheckJob.perform_later(@part.id, run_id)
+    redirect_to part_path(@part, anchor: "route-check"),
+                notice: "Checking the route against #{readable.any? ? 'the drawing' : 'the specification text'} — usually a minute or two. Nothing changes until you accept the result."
+  end
+
+  def accept_route_check
+    result = @part.apply_route_check!(user: Current.user, discard_works_order_ids: params[:discard_works_order_ids])
+
+    notice = result[:regenerated] ? "Route regenerated from the proposal." : "Part marked as checked — the route was already right."
+    notice += " Process record discarded on #{result[:discarded].to_sentence} (back in contract review)." if result[:discarded].any?
+    notice += " Left its process group: #{result[:ungrouped].to_sentence}." if result[:ungrouped].any?
+    if result[:kept_old_route].any?
+      redirect_to part_path(@part, anchor: "route-check"),
+                  alert: "#{notice} STILL ON THE OLD ROUTE: #{result[:kept_old_route].to_sentence} — the frozen process record was kept. Discard it on the works order to pick up the new route."
+    else
+      redirect_to part_path(@part, anchor: "route-check"), notice: notice
+    end
+  rescue => e
+    redirect_to part_path(@part, anchor: "route-check"), alert: "Nothing was changed: #{e.message}"
+  end
+
+  def dismiss_route_check
+    @part.dismiss_route_check!(Current.user)
+    redirect_to part_path(@part, anchor: "route-check"), notice: "Proposal dismissed. The part is unchanged."
   end
 
   private

@@ -1,0 +1,239 @@
+<%# app/views/parts/_route_check.html.erb
+    Check the part's route against its drawing and/or pasted specification
+    text. PartRouteCheckJob proposes; this card shows the proposal as
+    differences and the reviewer accepts or dismisses. Nothing on the part
+    changes until Accept. State and rules: PartRouteCheck (model concern). %>
+<%
+  rc        = part.route_check
+  status    = part.route_check_status
+  running   = part.route_check_running?
+  prop      = part.route_check_proposal
+  mode      = part.route_check_mode
+  stamp     = part.route_checked
+  fmt_time  = ->(iso) { (Time.zone.parse(iso.to_s).strftime("%d/%m/%Y %H:%M") rescue iso.to_s) }
+%>
+<div class="bg-white shadow rounded-lg p-6 mb-6" id="route-check">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+    <h2 class="text-xl font-semibold text-gray-900">Check the route against the drawing</h2>
+    <% if stamp %>
+      <span class="inline-flex items-center px-2 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800"
+            title="Against: <%= stamp["against"] %>">
+        ✓ <%= stamp["regenerated"] ? "Route regenerated" : "Route checked" %> <%= fmt_time.call(stamp["at"]) %> · <%= stamp["by"] %>
+      </span>
+    <% elsif part.ai_clone? %>
+      <span class="inline-flex items-center px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800"
+            title="Created by the assistant from a template part; the route has not been checked against a drawing">
+        Assistant-created · route not checked
+      </span>
+    <% end %>
+  </div>
+  <p class="text-sm text-gray-500 mb-4">
+    The assistant reads the drawing or specification and lists what should change. Nothing on the part changes until you accept.
+    <% if mode == :compare %>
+      <span class="text-amber-700 font-medium">Compare only: <%= part.route_check_mode_reason %>, so the route itself is changed by hand.</span>
+    <% end %>
+  </p>
+
+  <% if running %>
+    <div id="route-check-pending" class="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+      Reading the <%= rc["spec_text"].present? && part.route_check_file_candidates.empty? ? "specification" : "drawing" %>…
+      asked <%= fmt_time.call(rc["requested_at"]) %> by <%= rc.dig("requested_by", "name") %>. This page refreshes itself.
+    </div>
+    <script>
+      setTimeout(function () { if (document.getElementById("route-check-pending")) window.location.reload(); }, 8000);
+    </script>
+  <% else %>
+
+    <% if status == "pending" %>
+      <div class="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        The check asked for at <%= fmt_time.call(rc["requested_at"]) %> never finished. Ask again below.
+      </div>
+    <% elsif status == "failed" %>
+      <div class="mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900">
+        The check failed: <%= rc["error"] %>
+      </div>
+    <% elsif status == "dismissed" %>
+      <p class="mb-4 text-xs text-gray-400">Last proposal dismissed <%= fmt_time.call(rc["dismissed_at"]) %> by <%= rc.dig("dismissed_by", "name") %>.</p>
+    <% elsif status == "proposed" %>
+      <%
+        verdict       = prop["verdict"].to_s
+        regenerates   = part.route_check_regenerates?
+        field_changes = part.route_check_field_changes
+        differences   = Array(prop["differences"]).select { |d| d.is_a?(Hash) }
+        questions     = Array(prop["questions"]).select { |q| q.is_a?(Hash) }
+        verdict_box   = { "matches"     => ["border-green-300 bg-green-50 text-green-900", "The route matches"],
+                          "differs"     => ["border-red-300 bg-red-50 text-red-900", "The route should change"],
+                          "cannot_tell" => ["border-amber-300 bg-amber-50 text-amber-900", "Could not tell"] }[verdict] ||
+                        ["border-gray-300 bg-gray-50 text-gray-900", verdict]
+      %>
+      <div class="mb-4 rounded-lg border-2 <%= verdict_box.first %> px-4 py-3">
+        <p class="text-sm font-bold uppercase tracking-wide"><%= verdict_box.last %></p>
+        <p class="text-sm mt-1"><%= prop["summary"] %></p>
+        <p class="text-xs mt-2 opacity-80">
+          Checked against: <%= rc["checked_against"].presence || "—" %> · <%= fmt_time.call(rc["proposed_at"]) %>
+          <% if prop["end_user_prime"].present? %> · end user: <%= prop["end_user_prime"] %><% end %>
+        </p>
+        <% if prop["reasoning"].present? %>
+          <details class="mt-2 text-xs">
+            <summary class="cursor-pointer select-none">How it read the drawing</summary>
+            <div class="mt-1"><%= simple_format(prop["reasoning"]) %></div>
+          </details>
+        <% end %>
+      </div>
+
+      <% if differences.any? %>
+        <h3 class="text-sm font-semibold text-gray-900 mb-2">What should change, and where the drawing says so</h3>
+        <div class="overflow-x-auto mb-4">
+          <table class="min-w-full text-sm border border-gray-200">
+            <thead class="bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
+              <tr>
+                <th class="px-3 py-2 text-left">What</th>
+                <th class="px-3 py-2 text-left">HAMS has</th>
+                <th class="px-3 py-2 text-left">Should be</th>
+                <th class="px-3 py-2 text-left">Source</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-200">
+              <% differences.each do |d| %>
+                <tr>
+                  <td class="px-3 py-2 font-medium text-gray-900"><%= d["what"] %></td>
+                  <td class="px-3 py-2 text-red-700"><%= d["current"] %></td>
+                  <td class="px-3 py-2 text-green-700 font-medium"><%= d["proposed"] %></td>
+                  <td class="px-3 py-2 text-gray-500"><%= d["source"] %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+
+      <% if field_changes.any? %>
+        <h3 class="text-sm font-semibold text-gray-900 mb-2">
+          Part fields <%= mode == :regenerate ? "that will be updated" : "the drawing disagrees with (not changed in compare-only)" %>
+        </h3>
+        <dl class="mb-4 space-y-2">
+          <% field_changes.each do |label, current, proposed| %>
+            <div class="text-sm">
+              <dt class="font-medium text-gray-700"><%= label %></dt>
+              <dd class="pl-3 text-red-700 line-through whitespace-pre-line"><%= current.presence || "(blank)" %></dd>
+              <dd class="pl-3 text-green-700 whitespace-pre-line"><%= proposed %></dd>
+            </div>
+          <% end %>
+        </dl>
+      <% end %>
+
+      <% if regenerates %>
+        <%
+          current_ops  = part.route_check_current_operations
+          proposed_ops = part.route_check_proposed_operations
+          current_ids  = current_ops.map { |o| o["id"] }
+          proposed_ids = proposed_ops.map { |o| o["id"] }
+        %>
+        <h3 class="text-sm font-semibold text-gray-900 mb-2">The route, operation by operation</h3>
+        <p class="text-xs text-gray-500 mb-2">
+          The proposed route is generated from the operation library, not written by the assistant.
+          Red = on the part now but not in the proposal; green = new in the proposal.
+        </p>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">Now (<%= current_ops.length %>)</p>
+            <ol class="text-xs space-y-1 list-decimal list-inside">
+              <% current_ops.each do |o| %>
+                <li class="<%= proposed_ids.include?(o["id"]) ? 'text-gray-700' : 'text-red-700 font-medium bg-red-50 rounded px-1' %>" title="<%= o["text"] %>"><%= o["name"] %></li>
+              <% end %>
+            </ol>
+          </div>
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">Proposed (<%= proposed_ops.length %>)</p>
+            <ol class="text-xs space-y-1 list-decimal list-inside">
+              <% proposed_ops.each do |o| %>
+                <li class="<%= current_ids.include?(o["id"]) ? 'text-gray-700' : 'text-green-700 font-medium bg-green-50 rounded px-1' %>" title="<%= o["text"] %>"><%= o["name"] %></li>
+              <% end %>
+            </ol>
+          </div>
+        </div>
+      <% end %>
+
+      <% if questions.any? %>
+        <h3 class="text-sm font-semibold text-gray-900 mb-2">Not settled by the drawing</h3>
+        <ul class="mb-4 space-y-1 text-sm text-gray-800 list-disc list-inside">
+          <% questions.each do |q| %>
+            <li><%= q["question"] %><% if q["suggested_answer"].present? %> <span class="text-gray-500">— suggests: <%= q["suggested_answer"] %></span><% end %></li>
+          <% end %>
+        </ul>
+      <% end %>
+
+      <div class="mb-6 flex flex-wrap items-start gap-3 border-t border-gray-200 pt-4">
+        <% if regenerates && mode == :regenerate %>
+          <% frozen_wos = part.route_check_frozen_works_orders %>
+          <% accept_confirm = "Replace the route on #{part.display_name} with the proposed one? The part's remembered contract-review answers are cleared." %>
+          <%= form_with url: accept_route_check_part_path(part), method: :patch, local: true, class: "space-y-2",
+                        data: { turbo_confirm: accept_confirm } do %>
+            <% if frozen_wos.any? %>
+              <div class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <p class="font-medium">These works orders have a frozen process record on the OLD route:</p>
+                <% frozen_wos.each do |wo| %>
+                  <label class="flex items-center gap-2 mt-1">
+                    <%= check_box_tag "discard_works_order_ids[]", wo.id, true, id: "discard_wo_#{wo.id}" %>
+                    <span>Discard the record on <%= link_to wo.display_name, works_order_path(wo), class: "underline", target: "_blank", rel: "noopener" %>
+                      (qty <%= wo.quantity %><%= wo.contract_review_signed? ? ", contract review signed" : "" %>) — it goes back to contract review on the new route</span>
+                  </label>
+                <% end %>
+                <p class="text-xs mt-1">Untick to leave a works order on the old route.</p>
+              </div>
+            <% end %>
+            <%= submit_tag "Accept — regenerate the route",
+                class: "bg-green-600 hover:bg-green-700 text-white text-sm font-semibold px-4 py-2 rounded cursor-pointer" %>
+          <% end %>
+        <% elsif regenerates %>
+          <p class="text-sm text-amber-800 max-w-xl">
+            This part can't be regenerated (<%= part.route_check_mode_reason %>). If the drawing is right, correct the route on the
+            <%= link_to "edit page", edit_part_path(part), class: "underline" %> or raise a new issue, then dismiss this.
+          </p>
+        <% elsif verdict == "matches" %>
+          <%= button_to (field_changes.any? && mode == :regenerate ? "Accept — update fields and mark checked" : "Mark the route as checked"),
+              accept_route_check_part_path(part), method: :patch,
+              class: "bg-green-600 hover:bg-green-700 text-white text-sm font-semibold px-4 py-2 rounded" %>
+        <% end %>
+        <%= button_to "Dismiss", dismiss_route_check_part_path(part), method: :patch,
+            class: "bg-gray-100 hover:bg-gray-200 text-gray-800 text-sm font-medium px-4 py-2 rounded" %>
+      </div>
+    <% elsif status == "accepted" && rc["previous"].present? %>
+      <p class="mb-4 text-xs text-gray-400">
+        Route regenerated <%= fmt_time.call(rc["accepted_at"]) %> by <%= rc.dig("accepted_by", "name") %>.
+        The part as it was before is kept on the record (customisation_data → route_check → previous).
+      </p>
+    <% end %>
+
+    <%# The request form: a new drawing, pasted text, or both. Re-running
+        against the files already on the part needs neither. %>
+    <%= form_with url: request_route_check_part_path(part), method: :post, multipart: true, local: true, class: "space-y-3" do |form| %>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label for="route-check-file" class="block text-sm font-medium text-gray-700">Drawing (PDF or image)</label>
+          <%= form.file_field :file, accept: ".pdf,.png,.jpg,.jpeg", id: "route-check-file",
+              class: "mt-1 block w-full text-sm text-gray-700 border border-gray-300 rounded p-1.5" %>
+          <p class="mt-1 text-xs text-gray-500">
+            Saved to the part's files, then read.
+            <% if part.route_check_file_candidates.any? %>
+              Leave empty to check against the <%= pluralize(part.route_check_file_candidates.length, "file") %> already on the part.
+            <% end %>
+          </p>
+        </div>
+        <div>
+          <label for="route-check-spec" class="block text-sm font-medium text-gray-700">…and/or paste the specification text</label>
+          <%= text_area_tag :spec_text, nil, rows: 4, id: "route-check-spec", maxlength: 20_000,
+              placeholder: "e.g. the finish note from the drawing, the customer's process spec clause, or the PO line wording",
+              class: "mt-1 block w-full text-sm border border-gray-300 rounded px-2 py-1.5" %>
+          <p class="mt-1 text-xs text-gray-500">Pasted text is checked but is not a drawing: the part still counts as "no drawing".</p>
+        </div>
+      </div>
+      <label class="flex items-start gap-2 text-sm text-gray-700">
+        <%= check_box_tag :withhold_files, "1", false, class: "mt-0.5" %>
+        <span>Export-controlled (ITAR): do not send this part's files to the assistant — check against the pasted text only.</span>
+      </label>
+      <%= form.submit (status.present? ? "Check again" : "Check the route"),
+          class: "bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded cursor-pointer" %>
+    <% end %>
+  <% end %>
+</div>

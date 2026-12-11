@@ -11,6 +11,28 @@
 # order, PO attached, works orders. The human check is Contract Review.
 # Anything it can't resolve parks in needs_review with the reason.
 class PoIntakeAssistantJob < AiAssistantJob
+  # One PO line. Shared by the top-level lines[] and by orders[].lines[] so
+  # a multi-PO email is held to the same fields as a single-PO one.
+  LINE_ITEM_SCHEMA = {
+    type: "object",
+    properties: {
+      part_number:        { type: "string" },
+      part_issue:         { type: "string" },
+      description:        { type: "string" },
+      quantity:           { type: "number" },
+      unit_price:         { type: "number" },
+      line_total:         { type: "number", description: "The PO's total for this line, ONLY when the PO prices the line as a lump sum: a total is stated and the unit price is blank or £0.00. Books as a lot price. Leave empty when the line has a real unit price" },
+      customer_reference: { type: "string", description: "Line-level reference, e.g. Lufthansa CS-Order/SerialNo" },
+      part_id:            { type: "string", description: "Matching Part id (uuid) in HAMS, if found" },
+      part_status:        { type: "string", enum: %w[matched not_found ambiguous], description: "Result of Part.matching for this line" },
+      price_note:         { type: "string", description: "e.g. 'PO £4.50 vs HAMS each_price £4.20'" },
+      rework:             { type: "boolean", description: "The PO is for rework of parts we previously processed (header says REWORK, or asks to strip and re-process)" },
+      free_of_charge:     { type: "boolean", description: "Book at £0 — the PO prices it at zero AND it's rework/warranty/FOC. Never for an ordinary order with a missing price" },
+      operation_note:     { type: "string", description: "Shop-floor instruction from the PO for the route card: stripping details, masking/seal omissions, 'do not etch', spec called up on the line. Plain text, ≤ 1500 chars" },
+      drawing_attachment_indexes: { type: "array", items: { type: "integer" }, description: "Attachment indexes that are drawings for THIS part (not the PO). Attached to the part on booking, whether the part was created or already existed." }
+    }
+  }.freeze
+
   RECORD_OUTCOME_TOOL = {
     name: "record_outcome",
     description: <<~DESC,
@@ -45,31 +67,11 @@ class PoIntakeAssistantJob < AiAssistantJob
               order_date:          { type: "string" },
               po_attachment_index: { type: "integer" },
               existing_customer_order_id: { type: "string" },
-              lines: { type: "array", items: { type: "object" } }
+              lines: { type: "array", items: LINE_ITEM_SCHEMA, description: "Same fields as the top-level lines" }
             }
           }
         },
-        lines: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              part_number:        { type: "string" },
-              part_issue:         { type: "string" },
-              description:        { type: "string" },
-              quantity:           { type: "number" },
-              unit_price:         { type: "number" },
-              customer_reference: { type: "string", description: "Line-level reference, e.g. Lufthansa CS-Order/SerialNo" },
-              part_id:            { type: "string", description: "Matching Part id (uuid) in HAMS, if found" },
-              part_status:        { type: "string", enum: %w[matched not_found ambiguous], description: "Result of Part.matching for this line" },
-              price_note:         { type: "string", description: "e.g. 'PO £4.50 vs HAMS each_price £4.20'" },
-              rework:             { type: "boolean", description: "The PO is for rework of parts we previously processed (header says REWORK, or asks to strip and re-process)" },
-              free_of_charge:     { type: "boolean", description: "Book at £0 — the PO prices it at zero AND it's rework/warranty/FOC. Never for an ordinary order with a missing price" },
-              operation_note:     { type: "string", description: "Shop-floor instruction from the PO for the route card: stripping details, masking/seal omissions, 'do not etch', spec called up on the line. Plain text, ≤ 1500 chars" },
-              drawing_attachment_indexes: { type: "array", items: { type: "integer" }, description: "Attachment indexes that are drawings for THIS part (not the PO). Attached to the part on booking, whether the part was created or already existed." }
-            }
-          }
-        },
+        lines: { type: "array", items: LINE_ITEM_SCHEMA },
         notes: { type: "string", description: "Anything the reviewer should know: mismatches, delivery dates, special instructions, drawings supplied" }
       },
       required: ["outcome"]
@@ -286,8 +288,12 @@ class PoIntakeAssistantJob < AiAssistantJob
       line asks for; otherwise create the STRIP ONLY / ALT alternative.
       5a. Exactly one enabled part with treatments configured → part_id, "matched".
           If a matched part has each_price and the PO states a different price, put
-          both in price_note (the PO price is used; the part's price is updated).
-          unit_price is the PO's per-part price, or nothing. Do NOT invent a
+          both in price_note (HAMS books at the part's saved price and flags
+          the difference on the works order for contract review).
+          unit_price is the PO's per-part price, or nothing. A line with a
+          total but no unit price (unit price blank or £0.00, total £500.00)
+          is a LOT price: leave unit_price empty and put the total in
+          line_total — do not divide it by the quantity. Do NOT invent a
           price, do NOT put a minimum order charge in as a price, and do NOT
           adjust a line to reach £250 — HAMS applies the customer's minimum
           charges after booking as separate top-up lines. A PO that shows a

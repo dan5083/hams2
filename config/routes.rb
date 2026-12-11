@@ -22,6 +22,9 @@ Rails.application.routes.draw do
       delete :delete_operation
       patch :update_locked_operation
       get :search_operations
+      post  :request_route_check
+      patch :accept_route_check
+      patch :dismiss_route_check
       # Alternate routes: a library op that may be run INSTEAD of a locked op
       # (same hard anodise, different vat). Position rides as a path segment
       # so the autocomplete's ?q= stays clean.

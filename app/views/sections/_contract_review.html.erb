@@ -3,7 +3,11 @@
     yet signed. One row per process RECORD - a group lead answers for its
     members, so a group appears once (under its lead) however many members
     it has. This is also where brand-new, not-yet-frozen work first
-    surfaces: nothing hits a jiggers board until the review is signed. %>
+    surfaces: nothing hits a jiggers board until the review is signed.
+
+    The queue is split into trust classes (SectionsHelper::CONTRACT_REVIEW_TRUST),
+    riskiest first: new part / no drawing, new part / drawing, repeat / no
+    drawing, repeat. A new part is one we have never released. %>
 <% rows = @board.contract_review_queue %>
 
 <% if rows.empty? %>
@@ -11,74 +15,100 @@
     Nothing awaiting contract review.
   </div>
 <% else %>
+  <% trust_groups = contract_review_trust_groups(rows) %>
+
   <!-- Desktop -->
   <div class="hidden lg:block bg-white shadow overflow-hidden sm:rounded-lg">
     <table class="min-w-full divide-y divide-gray-200">
       <thead class="bg-gray-50">
         <tr>
-          <% %w[WO Part Qty Booked Record].each do |h| %>
+          <% %w[WO Part Qty Booked Class Record].each do |h| %>
             <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><%= h %></th>
           <% end %>
         </tr>
       </thead>
-      <tbody class="divide-y divide-gray-200">
-        <% rows.each do |job| %>
-          <tr class="hover:bg-gray-50 <%= board_row_class(job) %>">
-            <td class="px-4 py-2 whitespace-nowrap">
-              <%= link_to job.display_name, works_order_path(job.wo), class: "font-bold text-blue-700 hover:underline" %>
-              <%= job_pills(job) %>
-              <% if job.wo.grouped? %>
-                <div class="text-xs text-gray-400">Group <%= job.wo.process_group.display_name %></div>
-              <% end %>
-            </td>
-            <td class="px-4 py-2 whitespace-nowrap">
-              <div class="flex items-center gap-3">
-                <%= part_thumb(job.wo.part) %>
-                <div>
-                  <div class="text-sm text-gray-900"><%= job.part_number %></div>
-                  <div class="text-xs text-gray-400"><%= job.customer_name %></div>
-                </div>
-              </div>
-            </td>
-            <td class="px-4 py-2 whitespace-nowrap text-sm font-bold text-gray-900"><%= job.quantity %></td>
-            <td class="px-4 py-2 whitespace-nowrap text-sm text-gray-700"><%= job.wo.created_at&.strftime("%d %b %Y") %></td>
-            <td class="px-4 py-2 whitespace-nowrap">
-              <% if job.frozen? %>
-                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">Started — review unsigned</span>
-              <% else %>
-                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-800">Not reviewed</span>
-              <% end %>
+      <% trust_groups.each do |key, jobs| %>
+        <% trust = SectionsHelper::CONTRACT_REVIEW_TRUST.fetch(key) %>
+        <tbody class="divide-y divide-gray-200">
+          <tr class="<%= trust[:bar] %>">
+            <td colspan="6" class="px-4 py-2">
+              <span class="text-sm font-bold"><%= trust[:heading] %> (<%= jobs.length %>)</span>
+              <span class="text-xs ml-2"><%= trust[:hint] %></span>
             </td>
           </tr>
-        <% end %>
-      </tbody>
+          <% jobs.each do |job| %>
+            <tr class="hover:bg-gray-50 <%= board_row_class(job) %>">
+              <td class="px-4 py-2 whitespace-nowrap">
+                <%= link_to job.display_name, works_order_path(job.wo), class: "font-bold text-blue-700 hover:underline" %>
+                <%= job_pills(job) %>
+                <% if job.wo.grouped? %>
+                  <div class="text-xs text-gray-400">Group <%= job.wo.process_group.display_name %></div>
+                <% end %>
+              </td>
+              <td class="px-4 py-2 whitespace-nowrap">
+                <div class="flex items-center gap-3">
+                  <%= part_thumb(job.wo.part) %>
+                  <div>
+                    <div class="text-sm text-gray-900"><%= job.part_number %></div>
+                    <div class="text-xs text-gray-400"><%= job.customer_name %></div>
+                  </div>
+                </div>
+              </td>
+              <td class="px-4 py-2 whitespace-nowrap text-sm font-bold text-gray-900"><%= job.quantity %></td>
+              <td class="px-4 py-2 whitespace-nowrap text-sm text-gray-700"><%= job.wo.created_at&.strftime("%d %b %Y") %></td>
+              <td class="px-4 py-2 whitespace-nowrap">
+                <%= trust_pill(key) %>
+                <%= route_check_note(job.wo.part) %>
+              </td>
+              <td class="px-4 py-2 whitespace-nowrap">
+                <% if job.frozen? %>
+                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">Started — review unsigned</span>
+                <% else %>
+                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-800">Not reviewed</span>
+                <% end %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      <% end %>
     </table>
   </div>
 
   <!-- Mobile cards -->
   <div class="lg:hidden space-y-3">
-    <% rows.each do |job| %>
-      <%= link_to works_order_path(job.wo), class: "block bg-white rounded-lg shadow p-4 #{board_row_class(job)}" do %>
-        <div class="flex justify-between items-baseline">
-          <span class="font-bold text-blue-700"><%= job.display_name %></span>
-          <span class="text-sm font-bold text-gray-900">Qty <%= job.quantity %></span>
-        </div>
-        <%= job_pills(job) %>
-        <div class="flex items-center gap-3 mt-1">
-          <%= part_thumb(job.wo.part, width: 36) %>
-          <div class="text-sm text-gray-700"><%= job.part_number %> · <%= job.customer_name %></div>
-        </div>
-        <% if job.wo.grouped? %>
-          <div class="text-xs text-gray-400 mt-0.5">Group <%= job.wo.process_group.display_name %></div>
-        <% end %>
-        <div class="flex justify-between items-center mt-2">
-          <% if job.frozen? %>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">Started — review unsigned</span>
-          <% else %>
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-800">Not reviewed</span>
+    <% trust_groups.each do |key, jobs| %>
+      <% trust = SectionsHelper::CONTRACT_REVIEW_TRUST.fetch(key) %>
+      <div class="rounded-lg px-4 py-2 <%= trust[:bar] %>">
+        <div class="text-sm font-bold"><%= trust[:heading] %> (<%= jobs.length %>)</div>
+        <div class="text-xs"><%= trust[:hint] %></div>
+      </div>
+      <% jobs.each do |job| %>
+        <%= link_to works_order_path(job.wo), class: "block bg-white rounded-lg shadow p-4 #{board_row_class(job)}" do %>
+          <div class="flex justify-between items-baseline">
+            <span class="font-bold text-blue-700"><%= job.display_name %></span>
+            <span class="text-sm font-bold text-gray-900">Qty <%= job.quantity %></span>
+          </div>
+          <%= job_pills(job) %>
+          <div class="flex items-center gap-3 mt-1">
+            <%= part_thumb(job.wo.part, width: 36) %>
+            <div class="text-sm text-gray-700"><%= job.part_number %> · <%= job.customer_name %></div>
+          </div>
+          <% if job.wo.grouped? %>
+            <div class="text-xs text-gray-400 mt-0.5">Group <%= job.wo.process_group.display_name %></div>
           <% end %>
-          <span class="text-xs text-gray-500"><%= job.wo.created_at&.strftime("%d %b %Y") %></span>
-        </div>
+          <div class="flex flex-wrap justify-between items-center gap-2 mt-2">
+            <span class="flex flex-wrap items-center gap-1">
+              <%= trust_pill(key) %>
+              <% if job.frozen? %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">Started — review unsigned</span>
+              <% else %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-800">Not reviewed</span>
+              <% end %>
+            </span>
+            <span class="text-xs text-gray-500"><%= job.wo.created_at&.strftime("%d %b %Y") %></span>
+          </div>
+          <%= route_check_note(job.wo.part, link: false) %>
+        <% end %>
       <% end %>
     <% end %>
   </div>

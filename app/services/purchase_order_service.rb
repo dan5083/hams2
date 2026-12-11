@@ -227,7 +227,7 @@ class PurchaseOrderService
         reference = line["customer_reference"].to_s
         reference = ["REWORK", reference.presence].compact.join(" — ") if rework && !reference.match?(/rework/i)
 
-        pricing = free ? { price_type: "lot", lot_price: 0 } : price_attributes(part, qty, line["unit_price"])
+        pricing = free ? { price_type: "lot", lot_price: 0 } : price_attributes(part, qty, line["unit_price"], line["line_total"])
         wo = WorksOrder.new(
           customer_order:     customer_order,
           part:               part,
@@ -247,6 +247,7 @@ class PurchaseOrderService
         notes = []
         notes << UNPRICED_WARNING if !free && pricing[:lot_price].to_d.zero?
         notes << price_mismatch_warning(part, line["unit_price"]) if !free && price_mismatch?(part, line["unit_price"])
+        notes << lot_total_query(part, qty, pricing[:lot_price]) if !free && lot_total_query?(part, qty, pricing)
         notes << "From customer PO: #{line['operation_note']}".first(2000) if line["operation_note"].present?
         wo.update_column(:booking_notes, notes.join("\n\n")) if notes.any?
       end
@@ -289,8 +290,17 @@ class PurchaseOrderService
   # part - see WorksOrder - silently replacing ours). The PO price is the
   # fallback for a part with no price yet, else £0 (lot) — the reviewer sees
   # a £0 line and prices it. No minimum-charge floor here.
-  def self.price_attributes(part, qty, po_unit_price)
-    each = saved_each_price(part) || positive_decimal(po_unit_price)
+  #
+  # Exception: a PO that prices the line as a lump sum (a line total, with
+  # the unit price blank or £0.00) books as a lot at that total. A lot price
+  # is never written back to the part, so its each_price is left alone; if
+  # the part has a saved price that disagrees, the WO gets a price query.
+  def self.price_attributes(part, qty, po_unit_price, po_line_total = nil)
+    po_each  = positive_decimal(po_unit_price)
+    po_total = positive_decimal(po_line_total)
+    return { price_type: "lot", lot_price: po_total.round(2) } if po_each.nil? && po_total
+
+    each = saved_each_price(part) || po_each
     if each&.positive?
       { price_type: "each", each_price: each, lot_price: (each * qty).round(2) }
     else
@@ -312,6 +322,21 @@ class PurchaseOrderService
     "QUERY WITH THE CUSTOMER BEFORE CR SIGN-OFF **"
   end
   private_class_method :price_mismatch_warning
+
+  def self.lot_total_query?(part, qty, pricing)
+    saved = saved_each_price(part)
+    pricing[:price_type] == "lot" && pricing[:lot_price].to_d.positive? &&
+      saved.present? && (saved * qty).round(2) != pricing[:lot_price].to_d
+  end
+  private_class_method :lot_total_query?
+
+  def self.lot_total_query(part, qty, lot)
+    saved = saved_each_price(part)
+    "** PRICE QUERY: customer PO gives a line total of £#{'%.2f' % lot} for #{qty} (no unit price); " \
+    "our saved price is £#{'%.2f' % saved} each (£#{'%.2f' % (saved * qty)}). Booked at the PO total. " \
+    "CONFIRM BEFORE CR SIGN-OFF **"
+  end
+  private_class_method :lot_total_query
 
   def self.saved_each_price(part)
     positive_decimal(part.each_price)
