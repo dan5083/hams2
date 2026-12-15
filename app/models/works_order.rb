@@ -8,6 +8,13 @@ class WorksOrder < ApplicationRecord
   # process limit.
   MAX_BATCHES = 120
 
+  # Customer reference prints on the certificate of conformity. It was 100
+  # characters (room for a Lufthansa CS-Order / serial); raised so a
+  # consolidated booking can carry the customer's own part numbers and
+  # quantities there (Hydro Group titanium: one works order, many part
+  # numbers). PurchaseOrderService truncates to this when booking.
+  CUSTOMER_REFERENCE_MAX = 500
+
   belongs_to :customer_order
   belongs_to :part
   belongs_to :issued_by, class_name: 'User', optional: true
@@ -28,7 +35,7 @@ class WorksOrder < ApplicationRecord
   validates :lot_price, presence: true, numericality: { greater_than_or_equal_to: 0 }
   validates :price_type, inclusion: { in: ['lot', 'each'] }
   validates :each_price, numericality: { greater_than_or_equal_to: 0 }, allow_nil: true
-  validates :customer_reference, length: { maximum: 100 }, allow_blank: true
+  validates :customer_reference, length: { maximum: CUSTOMER_REFERENCE_MAX }, allow_blank: true
 
   validate :validate_quantity_released
   validate :validate_each_price_when_required

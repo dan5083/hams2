@@ -425,6 +425,56 @@ class AiAssistantJob < ApplicationJob
       repeating it on the route card is noise. Only add one for something the
       part's specification does NOT say — an added instruction — and then only
       that difference.
+
+      HYDRO GROUP LTD — TITANIUM WORK BOOKS AS ONE LINE ON THE "TITANIUM" PART:
+      Hydro send many part numbers (HBF-05/T, HDM205-MP/FOP/T, GMP-1764/T ...)
+      that are all the same job to us: titanium, anodised at 70 volts and PTFE
+      dipped, run together as one load. We do NOT keep a part per Hydro part
+      number — separate parts drift apart and split one load across several
+      process groups. Every titanium line on a Hydro PO is booked together as
+      ONE works order against the master part:
+        Part.matching(customer_id: org.id, part_number: "TITANIUM", part_issue: "A").first
+      For Hydro this REPLACES one-works-order-per-line, the usual part
+      matching ("one match = matched", "more than one = ambiguous"), the
+      DUPLICATE PART NUMBERS rule and CREATING PARTS. Never create a part for
+      a Hydro titanium part number, and never book against an existing part
+      of that number (some exist from earlier bookings — leave them alone).
+
+      A line is titanium work when its part number ends "/T", or the PO says
+      titanium / "anodised to 70 volts" / "PTFE dipped" of it. On current
+      evidence that is everything Hydro send. A line that plainly is something
+      else (a different process or material named) is booked the normal way,
+      as its own line, and mentioned in notes.
+
+      The ONE line you record for the titanium work:
+        part_number "TITANIUM", part_issue "A", part_id = the master's id,
+          part_status "matched"
+        quantity   = the sum of the titanium lines' quantities
+        line_total = the sum of those lines' totals as the PO prints them;
+          leave unit_price EMPTY. Hydro's prices are taken as right — no
+          price_note and no comparison with the part's saved price.
+        customer_reference = the breakdown, one entry per PO item. It prints
+          on the certificate of conformity, so the customer sees their own
+          part numbers there, and goods-in counts the delivery against it:
+          "001 HBF-05/T × 7; 002 HDM205-MP/FOP/T × 7; 003 GMP-1764/T × 4; ..."
+          The same part number on two items is two entries. The limit is 500
+          characters: if it would run past that, drop the item numbers
+          ("HBF-05/T × 7; ..."), and if it is still too long say so in notes
+          rather than cutting part numbers off.
+        operation_note: none for the breakdown — it is in the reference.
+      Check your sums before recording: the quantities in the breakdown add up
+      to quantity, and line_total equals the PO's items total (less any line
+      booked separately).
+
+      Strip instructions ("items 1 to 9 to be stripped and then re-anodised,
+      item 10 just to be anodised") are NOT recorded for Hydro titanium: no
+      operation_note for them, no rework flag, and no separate works order for
+      stripped and unstripped items — it is one load either way. Other
+      instructions (delivery dates, DHL label, certificate) go in notes as
+      usual.
+
+      If the TITANIUM master part cannot be found or is disabled, do not
+      improvise: say exactly that and leave the PO for a person.
     PROMPT
   end
 

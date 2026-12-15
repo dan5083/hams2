@@ -22,7 +22,7 @@ class PoIntakeAssistantJob < AiAssistantJob
       quantity:           { type: "number" },
       unit_price:         { type: "number" },
       line_total:         { type: "number", description: "The PO's total for this line, ONLY when the PO prices the line as a lump sum: a total is stated and the unit price is blank or £0.00. Books as a lot price. Leave empty when the line has a real unit price" },
-      customer_reference: { type: "string", description: "Line-level reference, e.g. Lufthansa CS-Order/SerialNo" },
+      customer_reference: { type: "string", description: "Line-level reference, e.g. Lufthansa CS-Order/SerialNo, or the Hydro Group part number breakdown. Prints on the certificate of conformity. ≤ 500 chars" },
       part_id:            { type: "string", description: "Matching Part id (uuid) in HAMS, if found" },
       part_status:        { type: "string", enum: %w[matched not_found ambiguous], description: "Result of Part.matching for this line" },
       price_note:         { type: "string", description: "e.g. 'PO £4.50 vs HAMS each_price £4.20'" },
@@ -286,6 +286,11 @@ class PoIntakeAssistantJob < AiAssistantJob
       replaces 5a's "exactly one", 5b's "closest existing part" and 5c for them —
       a part number that exists is only a match if that part does the job the
       line asks for; otherwise create the STRIP ONLY / ALT alternative.
+      HYDRO GROUP LINES: the HYDRO GROUP rule above replaces 5a–5c for their
+      titanium work — every titanium line on the PO becomes ONE line on the
+      TITANIUM master part, with the summed quantity, line_total and the part
+      number breakdown in customer_reference. Do not create or match a part per
+      Hydro part number. Master part missing or disabled → "needs_human".
       5a. Exactly one enabled part with treatments configured → part_id, "matched".
           If a matched part has each_price and the PO states a different price, put
           both in price_note (HAMS books at the part's saved price and flags

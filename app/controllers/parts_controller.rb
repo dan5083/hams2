@@ -94,7 +94,25 @@ class PartsController < ApplicationController
         # no ocv, which broke the paperless gate and dropped OCV capture on
         # every copied ENP part.
         source_part = params[:source_part_id].present? ? Part.find_by(id: params[:source_part_id]) : nil
-        source_ops  = source_part ? source_part.get_operations_with_auto_ops : []
+
+        # A copy with no source part has nothing to rebuild from: every op
+        # would fall back to "COPIED_OP_n" / "manual" with no OCV spec, and
+        # the part would get no treatments and no aerospace flag - so its
+        # contract review is not recognised and it reads as standard work
+        # whatever it was copied from. Four parts were made that way in Nov-
+        # Dec 2026 (the form occasionally loses source_part_id). Refuse,
+        # loudly, rather than save one.
+        if source_part.nil?
+          Rails.logger.warn "=== PART COPY without a source part (source_part_id=#{params[:source_part_id].inspect}, " \
+                            "user #{Current.user&.email_address}) - refused ==="
+          @part.errors.add(:base, "The copy lost track of the part it was copied from, so nothing was saved. " \
+                                  "Open the copy dialog, pick the source part again and save.")
+          load_form_data_for_errors
+          render :new, status: :unprocessable_entity
+          return
+        end
+
+        source_ops  = source_part.get_operations_with_auto_ops
 
         # Text lookup for source ops whose (normalised) text is unique, so an
         # op still matches even if the modal ever posts positions that don't

@@ -232,7 +232,7 @@ class PurchaseOrderService
           customer_order:     customer_order,
           part:               part,
           quantity:           qty,
-          customer_reference: reference.first(100).presence,
+          customer_reference: reference.first(WorksOrder::CUSTOMER_REFERENCE_MAX).presence,
           **pricing
         )
         wo.save! # raises with the WorksOrder's own validation messages
