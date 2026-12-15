@@ -522,7 +522,8 @@ end
         operations: serialize_locked_operations(@part)
       }
     else
-      render json: { success: false, error: 'Failed to insert operation' }, status: :unprocessable_entity
+      # A refused save (e.g. the 2014 vat rule) leaves its reason on the part.
+      render json: { success: false, error: @part.errors.full_messages.to_sentence.presence || 'Failed to insert operation' }, status: :unprocessable_entity
     end
   rescue => e
     render json: { success: false, error: 'An error occurred while inserting the operation' }, status: :internal_server_error
@@ -617,6 +618,8 @@ end
     else
       render json: { success: false, error: 'Failed to update operation' }
     end
+  rescue ActiveRecord::RecordInvalid => e
+    render json: { success: false, error: e.record.errors.full_messages.to_sentence }
   rescue => e
     render json: { success: false, error: 'An error occurred while updating the operation' }
   end
@@ -655,6 +658,8 @@ end
     else
       render json: { success: false, error: 'Could not add that alternate - it must be a library operation of the same process type, not already on this operation' }, status: :unprocessable_entity
     end
+  rescue ActiveRecord::RecordInvalid => e
+    render json: { success: false, error: e.record.errors.full_messages.to_sentence }, status: :unprocessable_entity
   rescue => e
     render json: { success: false, error: 'An error occurred while adding the alternate' }, status: :internal_server_error
   end
@@ -1030,6 +1035,10 @@ end
     end
 
     success
+  rescue ActiveRecord::RecordInvalid
+    # A refused edit (e.g. the 2014 vat rule): the reasons are on @part.errors
+    # and the edit page re-renders with them.
+    false
   end
 
   # Helper method to parse JSON parameters safely

@@ -510,10 +510,15 @@ module OperationLibrary
           operation_text: "Hard anodise 25V↗️30V over 30 minutes in vat 5"
         },
 
-        # 2014, H15, LT68 - 10.5μm
+        # 2014 (H15 / L168). RULE: 2014 is never hard anodised in vats 1, 3, 9
+        # or 12 - vat 2 or vat 5 only. Part enforces it on save
+        # (Part#forbidden_2014_vat_ops); keep every recipe below to those vats.
+        # 'lt68' is kept beside 'l168' so anything stored against the old key
+        # still matches.
+        # 2014, H15, L168 - 10.5μm
         {
           id: '2014_HARD_10_5',
-          alloys: ['2014', 'h15', 'lt68'],
+          alloys: ['2014', 'h15', 'lt68', 'l168'],
           anodic_classes: ['class_1', 'class_2'],
           target_thickness: 10.5,
           vat_numbers: [2],
@@ -523,7 +528,7 @@ module OperationLibrary
         # 2014, H15, LT68 - 15μm
         {
           id: '2014_HARD_15',
-          alloys: ['2014', 'h15', 'lt68'],
+          alloys: ['2014', 'h15', 'lt68', 'l168'],
           anodic_classes: ['class_1', 'class_2'],
           target_thickness: 15,
           vat_numbers: [2],
@@ -533,7 +538,7 @@ module OperationLibrary
         # 2014, H15, LT68 - 25μm
         {
           id: '2014_HARD_25_VAT2',
-          alloys: ['2014', 'h15', 'lt68'],
+          alloys: ['2014', 'h15', 'lt68', 'l168'],
           anodic_classes: ['class_1', 'class_2'],
           target_thickness: 25,
           vat_numbers: [2],
@@ -543,7 +548,7 @@ module OperationLibrary
         # 2014, H15, LT68 - 30μm
         {
           id: '2014_HARD_30_VAT2',
-          alloys: ['2014', 'h15', 'lt68'],
+          alloys: ['2014', 'h15', 'lt68', 'l168'],
           anodic_classes: ['class_1', 'class_2'],
           target_thickness: 30,
           vat_numbers: [2],
@@ -552,7 +557,7 @@ module OperationLibrary
 
         {
           id: '2014_HARD_30_VAT5',
-          alloys: ['2014', 'h15', 'lt68'],
+          alloys: ['2014', 'h15', 'lt68', 'l168'],
           anodic_classes: ['class_1', 'class_2'],
           target_thickness: 30,
           vat_numbers: [5],
@@ -562,7 +567,7 @@ module OperationLibrary
         # 2014, H15, LT68 - 40μm
         {
           id: '2014_HARD_40',
-          alloys: ['2014', 'h15', 'lt68'],
+          alloys: ['2014', 'h15', 'lt68', 'l168'],
           anodic_classes: ['class_1', 'class_2'],
           target_thickness: 40,
           vat_numbers: [2],
@@ -572,7 +577,7 @@ module OperationLibrary
         # 2014, H15, LT68 - 47.5μm
         {
           id: '2014_HARD_47_5',
-          alloys: ['2014', 'h15', 'lt68'],
+          alloys: ['2014', 'h15', 'lt68', 'l168'],
           anodic_classes: ['class_1', 'class_2'],
           target_thickness: 47.5,
           vat_numbers: [2],
@@ -582,7 +587,7 @@ module OperationLibrary
         # 2014, H15, LT68 - 50μm
         {
           id: '2014_HARD_50_VAT2',
-          alloys: ['2014', 'h15', 'lt68'],
+          alloys: ['2014', 'h15', 'lt68', 'l168'],
           anodic_classes: ['class_1', 'class_2'],
           target_thickness: 50,
           vat_numbers: [2],
@@ -591,7 +596,7 @@ module OperationLibrary
 
         {
           id: '2014_HARD_50_VAT5',
-          alloys: ['2014', 'h15', 'lt68'],
+          alloys: ['2014', 'h15', 'lt68', 'l168'],
           anodic_classes: ['class_1', 'class_2'],
           target_thickness: 50,
           vat_numbers: [5],
@@ -601,7 +606,7 @@ module OperationLibrary
         # 2014, H15, LT68 - 55μm
         {
           id: '2014_HARD_55',
-          alloys: ['2014', 'h15', 'lt68'],
+          alloys: ['2014', 'h15', 'lt68', 'l168'],
           anodic_classes: ['class_1', 'class_2'],
           target_thickness: 55,
           vat_numbers: [2],
@@ -611,7 +616,7 @@ module OperationLibrary
         # 2014, H15, LT68 - 70μm
         {
           id: '2014_HARD_70',
-          alloys: ['2014', 'h15', 'lt68'],
+          alloys: ['2014', 'h15', 'lt68', 'l168'],
           anodic_classes: ['class_1', 'class_2'],
           target_thickness: 70,
           vat_numbers: [2],

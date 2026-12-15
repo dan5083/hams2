@@ -836,6 +836,12 @@ class AiAssistantJob < ApplicationJob
         different alloy recipe). In that case, swap the operation_id AND operation_text
         together from the library.
       - The sealing method was already matched in Step 1 — do not change it.
+      - 2014 (also written H15, HE15, L168) is NEVER hard anodised in vats 1, 3,
+        9 or 12 — vat 2 or vat 5 only. Templates are matched on treatment, not
+        alloy, so a 2014 part cloned from a 6000- or 7000-series template WILL
+        carry the wrong vats: when the material is 2014, swap the hard anodise
+        operation for the 2014_ recipe of the right thickness (id and text
+        together, from the library). HAMS ENFORCES THIS on save.
       - Set the aerospace_defense flag to match the customer (see list above).
       - HAMS ENFORCES THIS: Part.create! rejects any locked operation whose text
         is not the library's text for its id, and any sealing op that isn't a

@@ -25,6 +25,7 @@ class Part < ApplicationRecord
   validate :validate_treatments
   validate :must_have_configured_treatments, unless: :locked_for_editing?
   validate :locked_operations_conform_to_library, on: :create
+  validate :alloy_2014_stays_out_of_forbidden_vats, if: :route_or_material_changed?
 
   scope :enabled, -> { where(enabled: true) }
   scope :disabled, -> { where(enabled: false) }
@@ -1911,6 +1912,76 @@ end
   def ai_clone?
     customisation_data.dig("operation_selection", "cloned_from").present? ||
       customisation_data.dig("operation_selection", "created_by").to_s == "ai"
+  end
+
+  # ── 2014 vat rule ────────────────────────────────────────────────────
+  #
+  # 2014 (also written H15 / HE15 / L168) must never be hard anodised in
+  # vats 1, 3, 9 or 12 - vat 2 or vat 5 only. The library's 2014 recipes all
+  # obey that, but parts kept arriving in the wrong vats another way: a
+  # 6000- or 7000-series recipe picked for a 2014 part, a copied route, or
+  # the vat list edited by hand on a locked op. So the rule is checked on
+  # the PART, whatever wrote the route - form, route editor, copy, assistant
+  # or route check - whenever the route or the material changes. Parts that
+  # already break it are not blocked from unrelated saves (a file upload);
+  # they are blocked the next time their route or material is touched.
+  #
+  # Hard anodise ops only: the sacrificial "double anodise" pre-treatment
+  # lists every vat by design and is not the coating.
+  ALLOY_2014_PATTERN  = /\b2014A?\b|\bHE?\s?15(?:[A-Z]{1,3})?\b|\bL\s?168\b|\bLT\s?68\b/i
+  ALLOY_2014_KEYS     = %w[2014 h15 lt68 l168].freeze
+  FORBIDDEN_2014_VATS = [1, 3, 9, 12].freeze
+
+  def alloy_2014?
+    return true if material.to_s.match?(ALLOY_2014_PATTERN)
+    parse_treatments_data.any? { |t| ALLOY_2014_KEYS.include?(t["selected_alloy"].to_s.downcase) }
+  end
+
+  # ["op 9 (6000_HARD_25_MULTI) lists vat 1, 3, 9, 12", ...] - empty when
+  # the part is not 2014 or obeys the rule. Public so the console can ask:
+  #   Part.find(id).forbidden_2014_vat_ops
+  def forbidden_2014_vat_ops
+    return [] unless alloy_2014?
+
+    locked = customisation_data.dig("operation_selection", "locked_operations")
+    ops = if locked.present?
+            locked
+          else
+            # A part fresh off the form has treatments but no locked ops yet.
+            get_operations_with_auto_ops.map.with_index(1) do |op, i|
+              { "position" => i, "id" => op.id, "process_type" => op.process_type, "operation_text" => op.operation_text,
+                "vat_numbers" => (op.respond_to?(:vat_numbers) ? op.vat_numbers : nil),
+                "alternates" => (op.respond_to?(:alternates) ? op.alternates : nil) }
+            end
+          end
+
+    ops.flat_map do |op|
+      [op, *Array(op["alternates"])].filter_map do |o|
+        next unless o["process_type"].to_s == "hard_anodising" || o["operation_text"].to_s.match?(/\A[\s*]*hard anodis/i)
+        in_text = o["operation_text"].to_s[/vats? ([\d,\s]+)/i, 1].to_s.scan(/\d+/).map(&:to_i)
+        bad     = (in_text | Array(o["vat_numbers"]).map(&:to_i)) & FORBIDDEN_2014_VATS
+        "op #{op['position']} (#{o['id']}) lists vat #{bad.sort.join(', ')}" if bad.any?
+      end
+    end
+  rescue => e
+    # A library lookup blowing up must not stop parts being saved.
+    Rails.logger.warn "[Part] 2014 vat check skipped for #{part_number}: #{e.message}"
+    []
+  end
+
+  def route_or_material_changed?
+    return true if new_record? || material_changed?
+    return false unless customisation_data_changed?
+    was = customisation_data_was&.dig("operation_selection") || {}
+    now = customisation_data&.dig("operation_selection") || {}
+    was["locked_operations"] != now["locked_operations"] || was["treatments"] != now["treatments"]
+  end
+
+  def alloy_2014_stays_out_of_forbidden_vats
+    forbidden_2014_vat_ops.each do |problem|
+      errors.add(:base, "2014 (H15 / L168) must not be hard anodised in vats 1, 3, 9 or 12 — #{problem}. " \
+                        "Use a 2014 recipe in vat 2 or vat 5.")
+    end
   end
 
   # ── Library conformance ──────────────────────────────────────────────
