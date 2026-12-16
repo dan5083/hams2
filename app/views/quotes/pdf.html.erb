@@ -55,12 +55,19 @@
           </tr>
         </thead>
         <tbody>
-          <%# One row per part: the process + masking lines summed into one
-              each price. The per-line breakdown stays on the HAMS quote. %>
+          <%# One row per part per quantity break, with the description as
+              saved on the line (material, treatments, masking, lead time).
+              A further break of the same part with the same wording says
+              "As above" rather than repeating it. The per-treatment price
+              breakdown stays on the HAMS quote. %>
+          <% said = {} %>
           <% @quote.customer_lines.each do |line| %>
+            <% text = line.customer_description %>
+            <% again = line.part && said[line.part] == text %>
+            <% said[line.part] = text if line.part %>
             <tr>
               <td><%= line.part&.display_name %></td>
-              <td class="desc"><%= line.rows.map { |r| r[:description] }.join("\n") %></td>
+              <td class="desc"><%= again ? "As above" : text %></td>
               <td class="num"><%= line.quantity %></td>
               <td class="num"><%= '%.2f' % line.unit_amount %></td>
               <td class="num"><%= '%.2f' % line.line_total %></td>

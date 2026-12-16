@@ -70,6 +70,33 @@ class Quote < ApplicationRecord
   def proposal_prime     = proposal&.dig("end_user_prime").presence
   def prime_uplift       = proposal&.dig("prime_uplift").to_f
 
+  # What the reviewer told the assistant on the workbench: ONE free-text
+  # note, kept in answers["info"] and sent in full on every re-run. Quotes
+  # from before that change have per-question answers; fold them into text.
+  def reviewer_info
+    a = answers || {}
+    return a["info"].to_s if a.key?("info")
+    a.map { |k, v| "#{k}: #{v}" }.join("\n")
+  end
+
+  # The route a proposal part will get, for the workbench card: the
+  # operation library's output for its treatments (the part form's own path,
+  # Part.route_operations_for), or the existing part's current route.
+  # [{ "id", "name", "text" }], or nil if the treatments don't generate.
+  def proposal_route(part)
+    existing = part["existing_part_id"].present? ? Part.find_by(id: part["existing_part_id"]) : nil
+    ops = if existing
+      existing.get_operations_with_auto_ops
+    else
+      Part.route_operations_for(treatments: part["treatments"], aerospace_defense: part["aerospace_defense"],
+                                extra: part["operation_selection_extra"] || {})
+    end
+    Part.compact_operations(ops)
+  rescue StandardError => e
+    Rails.logger.warn "Quote#proposal_route (#{display_name}, #{part['part_number']}): #{e.class}: #{e.message}"
+    nil
+  end
+
   def self.next_number
     Sequence.next_value("quote_number")
   end
@@ -107,6 +134,13 @@ class Quote < ApplicationRecord
     # Reviewer may have overtyped the unit price on the workbench; show the gap.
     def adjustment = unit_amount.to_d - rows.sum { |r| r[:unit_amount] }
 
+    # What the customer reads (PDF, email, workbench preview): the line
+    # description as saved — material, treatments, masking, lead time — with
+    # any leading part number stripped, since the Part column shows it.
+    def customer_description
+      items.map { |i| strip_pn(i.description) }.reject(&:blank?).join("\n")
+    end
+
     private
 
     def strip_pn(text)
@@ -118,9 +152,13 @@ class Quote < ApplicationRecord
   end
 
   def customer_lines
-    quote_items.includes(:part)
-               .group_by { |i| i.part_id ? [i.part_id, i.quantity] : [nil, i.id] }
-               .map do |_, items|
+    # In memory when the items are already loaded or the quote is an unsaved
+    # preview (QuoteService.preview) — so grouping is by part OBJECT, which
+    # also works for a part that doesn't exist yet.
+    list = (new_record? || quote_items.loaded?) ? quote_items.to_a : quote_items.includes(:part).to_a
+    list.sort_by { |i| i.position.to_i }
+        .group_by { |i| i.part ? [i.part, i.quantity] : [nil, i.object_id] }
+        .map do |_, items|
       CustomerLine.new(
         part:        items.first.part,
         description: items.map { |i| i.description.to_s.strip }.join("\n"),

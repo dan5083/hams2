@@ -219,6 +219,39 @@ class QuoteService
     { success: true, quote: quote, parts_created: created }
   end
 
+  # ---------------------------------------------------------------------------
+  # Workbench preview: the quote the customer would get if the form were
+  # saved as it stands, as an UNSAVED Quote with built items and stand-in
+  # parts, for quotes/pdf to render. Nothing is written and nothing is
+  # validated — a half-filled card still previews.
+  # ---------------------------------------------------------------------------
+  def self.preview(quote, form, customer:)
+    form  = form.to_h.deep_stringify_keys
+    lines = (form["lines"] || {}).values.sort_by { |l| l["position"].to_i }
+
+    pv = Quote.new(
+      number: quote.number, status: "draft", customer: customer,
+      created_at: quote.created_at || Time.current, valid_until: quote.valid_until,
+      title: form["title"], summary: form["summary"], notes: form["notes"],
+      enquirer_name: form["enquirer_name"].presence, enquirer_email: form["enquirer_email"].presence
+    )
+    parts = {}
+    (form["parts"] || {}).each do |key, spec|
+      next if spec["skip"] == "1"
+      # An existing part's fields are disabled on the form, so only its id posts.
+      parts[key] = (spec["existing_part_id"].present? && Part.find_by(id: spec["existing_part_id"])) ||
+                   Part.new(part_number: spec["part_number"], part_issue: spec["part_issue"].presence || "A",
+                            description: spec["description"])
+    end
+    lines.each_with_index do |l, idx|
+      next if l["skip"] == "1"
+      pv.quote_items.build(part: (l["part_key"].present? ? parts[l["part_key"]] : nil), position: idx,
+                           description: l["description"], quantity: l["quantity"].to_i.nonzero? || 1,
+                           unit_amount: l["unit_amount"].to_f.round(2))
+    end
+    pv
+  end
+
   # { part_key => each } from workbench lines: lines at the lowest-position
   # quantity for each part, summed. Skipped lines ignored.
   def self.quoted_each_from_lines(lines)

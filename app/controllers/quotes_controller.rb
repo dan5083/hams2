@@ -4,8 +4,8 @@
 #
 #   Workbench (new → create → build → rerun → finalise): upload drawings and
 #   the enquiry, the assistant proposes part configuration + prices +
-#   questions (QuoteProposalJob), the reviewer edits/answers on the build
-#   page and either re-runs with answers or saves. Nothing exists in HAMS
+#   questions (QuoteProposalJob), the reviewer edits the cards, previews
+#   what the customer will see, and either re-runs with a note or saves. Nothing exists in HAMS
 #   beyond the Quote row until Save.
 #
 #   Saved quote (show / edit / update / send_email / update_status): parts +
@@ -70,11 +70,12 @@ class QuotesController < ApplicationController
     end
   end
 
-  # Post the reviewer's answers (and any edits) back to the assistant.
+  # Post the reviewer's note (and any edits to the cards) back to the assistant.
   def rerun
     resolve_customer!
-    attrs = { answers: (params[:answers] || {}).to_unsafe_h.reject { |_, v| v.blank? },
-              proposal: merged_proposal, status: "proposing", proposal_error: nil }
+    attrs = { proposal: merged_proposal, status: "proposing", proposal_error: nil }
+    # "Try again" on a failed proposal posts no form: keep the note we have.
+    attrs[:answers] = reviewer_answers if params.key?(:additional_info)
     # The drawing description is the assistant's only view of an ITAR
     # drawing, so a correction here must reach the re-run.
     attrs[:drawing_description] = params.dig(:form, :drawing_description) if params.dig(:form, :drawing_description)
@@ -93,16 +94,17 @@ class QuotesController < ApplicationController
 
   # Create parts + items from the reviewed form.
   def finalise
-    return rerun if params[:intent] == "rerun" # same form, same CSRF token — see build.html.erb
+    return rerun   if params[:intent] == "rerun"   # same form, same CSRF token — see build.html.erb
+    return preview if params[:intent] == "preview" # fetched by the Preview button; writes nothing
     resolve_customer!
     raise "Pick a customer before saving — the assistant couldn't match one. Type the HAMS name, or tick 'create it' to add a new customer." unless @quote.customer
 
     # The form is free-shaped (parts keyed by proposal key, arbitrary
     # treatment JSON), so it can't be strong-params-permitted field by field;
     # QuoteService.finalise! is the validation layer.
-    # Keep the answers on record even though Save doesn't act on them (only
-    # Re-run does) — they explain the cards to whoever reads the quote later.
-    @quote.update!(answers: (params[:answers] || {}).to_unsafe_h.reject { |_, v| v.blank? }) if params[:answers].present?
+    # Keep the reviewer's note on record even though Save doesn't act on it
+    # (only Re-run does) — it explains the cards to whoever reads the quote later.
+    @quote.update!(answers: reviewer_answers) if params.key?(:additional_info)
     result = QuoteService.finalise!(@quote, params.require(:form).to_unsafe_h)
     created = result[:parts_created]
     redirect_to @quote, notice: "✅ #{@quote.display_name} saved#{created.any? ? " — created #{created.map(&:display_name).join(', ')} with #{@quote.drawings.length} drawing(s) attached" : ''}. Send it from here when you're happy."
@@ -145,6 +147,29 @@ class QuotesController < ApplicationController
 
   def set_quote
     @quote = Quote.includes(quote_items: :part).find(params[:id])
+  end
+
+  # The workbench's one free-text box for the assistant, stored whole in
+  # answers["info"] (Quote#reviewer_info) and sent in full on every re-run.
+  def reviewer_answers
+    { "info" => params[:additional_info].to_s.strip }.reject { |_, v| v.blank? }
+  end
+
+  # What the customer would see if the workbench were saved as it stands:
+  # the real quote template (quotes/pdf) as HTML, from an unsaved quote built
+  # out of the form. Reached through finalise (intent=preview) so it shares
+  # the form's CSRF token; creates nothing — not parts, not a Xero customer.
+  def preview
+    form  = (params[:form] || {}).to_unsafe_h
+    name  = form["customer_name"].to_s.strip
+    org   = Organization.enabled.find_by("name ILIKE ?", name) if name.present?
+    org ||= Organization.find_by(id: form["customer_id"]) if form["customer_id"].present?
+    org ||= @quote.customer || Organization.new(name: name.presence || "Customer not yet chosen")
+    @quote = QuoteService.preview(@quote, form, customer: org)
+    render template: "quotes/pdf", formats: [:html], layout: false
+  rescue => e
+    Rails.logger.error "quotes#preview failed: #{e.class}: #{e.message}\n#{e.backtrace.first(5).join("\n")}"
+    render plain: "#{e.class}: #{e.message}", status: :unprocessable_entity
   end
 
   def quote_params

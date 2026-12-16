@@ -53,12 +53,20 @@
       <tr><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Line total</th></tr>
     </thead>
     <tbody>
-      <% @items.each do |item| %>
+      <%# Same rows as the PDF: one per part per quantity break. %>
+      <% said = {} %>
+      <% @quote.customer_lines.each do |line| %>
+        <% text = line.customer_description %>
+        <% again = line.part && said[line.part] == text %>
+        <% said[line.part] = text if line.part %>
         <tr>
-          <td><%= simple_format(item.description, {}, wrapper_tag: "div") %></td>
-          <td class="num"><%= item.quantity %></td>
-          <td class="num">£<%= '%.2f' % item.unit_amount %></td>
-          <td class="num">£<%= '%.2f' % item.line_total %></td>
+          <td>
+            <% if line.part %><div style="font-weight:bold;"><%= line.part.display_name %></div><% end %>
+            <%= simple_format(again ? "As above" : text, {}, wrapper_tag: "div") %>
+          </td>
+          <td class="num"><%= line.quantity %></td>
+          <td class="num">£<%= '%.2f' % line.unit_amount %></td>
+          <td class="num">£<%= '%.2f' % line.line_total %></td>
         </tr>
       <% end %>
     </tbody>

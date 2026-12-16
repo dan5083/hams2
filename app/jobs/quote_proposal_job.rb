@@ -8,9 +8,10 @@
 # reasoning behind each), so nothing is created until a person has read it,
 # corrected it and pressed Save.
 #
-# Runs once on create and again each time answers are posted; the previous
-# proposal and the answers go back in as context so it refines rather than
-# starts over. Database access is read-only here by construction: writes
+# Runs once on create and again on each Re-run; the previous proposal and
+# the reviewer's additional information (one free-text note, Quote#reviewer_info)
+# go back in as context so it refines rather than starts over. The customer's
+# line descriptions are written by HAMS afterwards (compose_descriptions!). Database access is read-only here by construction: writes
 # happen in QuoteService.finalise!, from the reviewed form, never from the
 # model directly.
 class QuoteProposalJob < AiAssistantJob
@@ -61,7 +62,8 @@ class QuoteProposalJob < AiAssistantJob
               drawing_indexes:  { type: "array", items: { type: "integer" }, description: "Which of the uploaded files are THIS part's drawing(s), by the 'file N' number shown with each file. Required: a part gets only its own drawings attached, never the whole set. Omit only if the part has no drawing among the files." },
               jigging_location: { type: "string", description: "Where/how the part hangs and which surfaces may carry a jig mark. Leave empty if the drawing doesn't say — and ask." },
               jig_type:         { type: "string", description: "One of the shop's jig types, exactly as listed in JIG SELECTION. Always propose one." },
-              dimensions_mm:    { type: "object", properties: { l: { type: "number" }, w: { type: "number" }, h: { type: "number" } } },
+              lead_time:        { type: "string", description: "'15-20 working days' when the work needs NADCAP certification or the part has more than one process; otherwise '5-10 working days'. Printed as the last row of the part's description." },
+              dimensions_mm:    { type: "object", description: "Bounding box used for the area. Always filled when priced by area.", properties: { l: { type: "number" }, w: { type: "number" }, h: { type: "number" } } },
               surface_area_sqft: { type: "number" },
               reasoning:        { type: "string", description: "Configuration only: which template part you copied (part number, customer) and exactly what you changed. Two sentences. No pricing, no area — that goes on the line." }
             }
@@ -71,29 +73,32 @@ class QuoteProposalJob < AiAssistantJob
           type: "array",
           items: {
             type: "object",
-            required: %w[description quantity unit_amount reasoning],
+            required: %w[quantity unit_amount reasoning],
             properties: {
               part_key:    { type: "string", description: "The part this line prices, PER PIECE. ONE line per part (per quantity break): every treatment and any masking summed into unit_amount. Omit (or empty) ONLY for the minimum-order-charge line, which belongs to no part." },
-              description: { type: "string", description: "Customer-facing. Each treatment and any masking on its own line, e.g. 'Hard anodise WS T.I. 5031, 50–65 µm, hot water sealed\\nChromate conversion (Alochrom 1200) on designated faces\\nMasking (polyester tape) — chromated electrical faces'. NO part number — the quote shows it in its own column. No prices here." },
-              components:  { type: "array", description: "REQUIRED on every part line: the per-piece make-up of unit_amount, one entry per treatment / masking, same order and wording as the description lines. Their unit_amounts MUST sum to the line's unit_amount. Omit on the MOC line.",
-                             items: { type: "object", required: %w[description unit_amount],
-                                      properties: { description: { type: "string" }, unit_amount: { type: "number" } } } },
+              description: { type: "string", description: "ONLY for a line with no part: 'Minimum order charge'. Leave it OUT on part lines — HAMS writes the customer's description itself from the part (name, material), your components, and the part's lead_time." },
+              components:  { type: "array", description: "REQUIRED on every part line: the per-piece make-up of unit_amount, one entry per treatment / masking. Their unit_amounts MUST sum to the line's unit_amount. Each description is printed to the customer as one row of that part's description, in this order. Omit on the MOC line.",
+                             items: { type: "object", required: %w[kind description unit_amount],
+                                      properties: {
+                                        kind:        { type: "string", enum: %w[treatment masking other], description: "treatment = a process from the part's treatments array. masking = lacquer, tape, or plugged holes (bungs included free are a masking component at 0.00). other = heat treatment and similar add-ons. A part line with no masking component is printed with 'No masking required'." },
+                                        description: { type: "string", description: "Customer-facing, one row, no part number, no prices, no minutes: 'Hard anodise to DEF STAN 03-26, 40–60 µm, hot water sealed' / 'Electroless nickel plate all over, high phosphorus, 5 µm' / 'Masking (rubber lacquer) — Ø30 bore and Ø33 step' / 'Tapped holes plugged' / 'Heat treat 1 hour at 220°C'." },
+                                        unit_amount: { type: "number" } } } },
               quantity:    { type: "integer", description: "The job quantity for a part line; 1 for the minimum order charge line." },
               unit_amount: { type: "number", description: "GBP ex VAT per piece for a part line. For the MOC line: the SHORTFALL (MOC minus the sum of all part lines), so the job price is the sum of every line." },
-              reasoning:   { type: "string", description: "The working for THIS line, readable by a plater in a small box. One block per component, each ending in its per-piece £, then the sum: 'Hard anodise: 181×82×53 → 0.62 sqft × £20 = £12.40\\nAlochrom: 0.62 × £8 = £4.96\\nTape: A 25 cm², loops 2×12.6 → 10 min × £1.00 = £10.00\\nEach £27.36'. Inputs and results only — never the substitution, never the formula re-typed. Then × qty and the MOC comparison. This is the only place numbers are shown." },
+              reasoning:   { type: "string", description: "The constants used, nothing else — one short row per component: 'Hard anodise — 0.62 sqft × £20/sqft\\nAlochrom — 0.62 sqft × £8/sqft\\nTape — 5 min × £1.50/min'. No dimension chains, no per-feature areas or loops, no sums, no × qty, no MOC comparison: the workbench shows the bounding box, the sqft and the totals itself. MOC line: 'MOC £250'." }
             }
           }
         },
         questions: {
           type: "array",
-          description: "Decisions you could not settle from the drawing or enquiry and that change the configuration or price. Jigging location and jig type go here when not obvious.",
+          description: "Usually EMPTY. At most three, most valuable first: only where the drawing, the enquiry and the reviewer's information do not settle it AND the plausible answers give a different route or a materially different price. See QUESTIONS in the instructions.",
           items: {
             type: "object",
-            required: %w[key question],
+            required: %w[question],
             properties: {
               key:              { type: "string" },
-              question:         { type: "string", description: "Self-contained, one sentence, answerable in a few words. Say what you'd do either way if it matters." },
-              suggested_answer: { type: "string", description: "A short CANDIDATE ANSWER the reviewer can accept as-is (e.g. 'Mask the bore, £1.50/min'), or omit. Never restate the question or describe the drawing here." }
+              question:         { type: "string", description: "Self-contained, one sentence, names the part it is about, answerable in a few words. The reviewer replies in one free-text note, not per question." },
+              suggested_answer: { type: "string", description: "A short CANDIDATE ANSWER the reviewer can accept as-is (e.g. 'Mask the bore'), or omit. Never restate the question or describe the drawing here." }
             }
           }
         }
@@ -112,6 +117,7 @@ class QuoteProposalJob < AiAssistantJob
     raise "The assistant finished without calling propose_quote" unless @proposal
     apply_minimum_per_piece!(@proposal) # floor first: it's a rate-card figure, the prime rate multiplies it
     apply_prime_uplift!(@proposal)
+    compose_descriptions!(@proposal)     # last: the lead time depends on the aero flag the uplift sets
     @quote.update!(proposal: @proposal, proposal_error: nil, status: "proposed", proposed_at: Time.current)
   rescue => e
     Rails.logger.error "[QuoteProposalJob] #{e.class}: #{e.message}\n#{e.backtrace.first(5).join("\n")}"
@@ -140,7 +146,7 @@ class QuoteProposalJob < AiAssistantJob
       was = l["unit_amount"].to_f
       l["unit_amount"] = min.round(2)
       # Keep the breakdown honest: the uplift to the floor is its own component.
-      l["components"]  = Array(l["components"]).select { |c| c.is_a?(Hash) } + [{ "description" => "Minimum per piece", "unit_amount" => (min - was).round(2) }]
+      l["components"]  = Array(l["components"]).select { |c| c.is_a?(Hash) } + [{ "kind" => "floor", "description" => "Minimum per piece", "unit_amount" => (min - was).round(2) }]
       l["reasoning"]   = "#{l['reasoning']}\nUnder the £#{'%.2f' % min} minimum per piece: £#{'%.2f' % was} → £#{'%.2f' % min} (applied by HAMS)"
     end
     recompute_moc!(lines, moc_line, moc, "minimum per piece") if moc_line
@@ -156,6 +162,58 @@ class QuoteProposalJob < AiAssistantJob
       moc_line["reasoning"]   = "#{moc_line['reasoning']}\nRecomputed after #{why}: MOC £#{'%.2f' % moc} − lines → £#{'%.2f' % shortfall}"
     else
       lines.delete(moc_line)
+    end
+  end
+
+  # Order acknowledgement wording: 5-10 working days normally, 15-20 when the
+  # work needs NADCAP certification or has more than one process.
+  LEAD_TIMES = ["5-10 working days", "15-20 working days"].freeze
+
+  # The model's lead_time if it gave one (the reviewer's information may set
+  # a different figure). A prime end user is always the long one — HAMS knows
+  # that for certain. With none given: long for aero work or several
+  # treatments, short otherwise.
+  def lead_time_for(part)
+    given = part["lead_time"].to_s.strip
+    long  = part["aerospace_defense"] || Array(part["treatments"]).length > 1
+    return LEAD_TIMES.last if @proposal["prime_uplift"].present? && (given.blank? || given == LEAD_TIMES.first)
+    given.presence || (long ? LEAD_TIMES.last : LEAD_TIMES.first)
+  end
+
+  # The customer's description of each part line, written by HAMS so every
+  # quote reads the same way (the layout Tariq used in Xero):
+  #
+  #   Door Upper Hinge Insert
+  #   Material - 6082-T6
+  #   Hard anodise to DEF STAN 03-26, 40–60 µm, hot water sealed
+  #   No masking required            (or the masking components)
+  #   Lead time - 5-10 working days
+  #
+  # The treatment / masking wording is the model's components; the rest comes
+  # from the part. It is rebuilt on every run — the reviewer edits it on the
+  # workbench line, and Save takes what the box says. Runs after the prime
+  # uplift so the lead time sees the aero flag that sets.
+  def compose_descriptions!(prop)
+    parts = Array(prop["parts"]).select { |p| p.is_a?(Hash) }.index_by { |p| p["key"] }
+    parts.each_value { |p| p["lead_time"] = lead_time_for(p) }
+
+    Array(prop["lines"]).each do |l|
+      part = l["part_key"].present? ? parts[l["part_key"]] : nil
+      unless part
+        l["description"] = l["description"].presence || "Minimum order charge"
+        next
+      end
+      comps = Array(l["components"]).select { |c| c.is_a?(Hash) && c["description"].present? && c["kind"] != "floor" }
+      next if comps.empty? && l["description"].present? # nothing to build from; keep what came back
+
+      existing = part["existing_part_id"].present? ? Part.find_by(id: part["existing_part_id"]) : nil
+      material = part["material"].presence || existing&.material
+      rows = [part["description"].presence || existing&.description]
+      rows << "Material - #{material}" if material.present?
+      rows.concat(comps.map { |c| c["description"].to_s.strip })
+      rows << "No masking required" unless comps.any? { |c| c["kind"] == "masking" }
+      rows << "Lead time - #{part['lead_time']}"
+      l["description"] = rows.compact_blank.join("\n")
     end
   end
 
@@ -314,9 +372,8 @@ class QuoteProposalJob < AiAssistantJob
          if your rate-card price differs from the saved each_price by more than
          25% either way, STOP speculating about why and raise a question —
          "Saved each price £X vs rate card £Y — which?" with the saved price as
-         the suggested_answer. Do not write a paragraph guessing at uplifts or
-         discrepancies in the working; one line "saved £X — see question" is
-         all. The reviewer knows the history; you don't. (The saved price
+         the suggested_answer. Do not guess at uplifts or discrepancies in the
+         working. The reviewer knows the history; you don't. (The saved price
          already includes any prime uplift, so compare it with your figure
          × the uplift when end_user_prime is set.)
       3. Otherwise find the template part (STEP 1 above) and copy its operation
@@ -324,17 +381,17 @@ class QuoteProposalJob < AiAssistantJob
          dye, alloy). Record which template you used and what you changed in
          the part's reasoning.
       4. Estimate dimensions and surface area from the drawing (bounding box) and
-         price with the rate card. Show the arithmetic in each line's reasoning.
+         price with the rate card. ALWAYS fill dimensions_mm and
+         surface_area_sqft on the part — the workbench shows them beside the
+         price, and they are the reviewer's check on your figure.
          PRICE LINES ARE PER PIECE — the part's each price, which is SAVED ON
          THE PART as what the customer was quoted per part. ONE LINE PER
          PART: price every treatment in the part's treatments array and any
-         masking SEPARATELY in the working, then SUM them into that part's
+         masking SEPARATELY as components, then SUM them into that part's
          single unit_amount. Chromic anodise + chromate + masking on one part
-         is ONE line with three components in its reasoning and all three
-         named in its description, not three lines. The reviewer and the
-         customer both see one price per part; the breakdown lives in the
-         working only. Quantity = the job quantity, unit_amount = the summed
-         price per piece.
+         is ONE line with three components, not three lines. The reviewer and
+         the customer both see one price per part. Quantity = the job
+         quantity, unit_amount = the summed price per piece.
          NEVER a "qty 1" lot line for a part, and NEVER the MOC as a part's
          price: if the sum of the part lines for the job is under the minimum
          order charge (£250; £125 when the job is chemical conversion only),
@@ -342,44 +399,63 @@ class QuoteProposalJob < AiAssistantJob
          charge", quantity 1, unit_amount = the shortfall. The job price is
          then the sum of all lines, and the part's each price stays true.
          Example, 5 off: anodise £6.40 + masking £22.50 = £28.90 each →
-         lines: part 5 × £28.90 (working shows both components), MOC 1 ×
-         £105.50; job price £250.00; part each price £28.90.
+         lines: part 5 × £28.90 (two components), MOC 1 × £105.50; job price
+         £250.00; part each price £28.90.
          One set of lines per quantity break requested; if no quantity is
          given, quote for 1 off (the MOC line will carry most of it) and say
          in the summary where the per-piece price takes over.
       4b. MASKING: apply the masking rule from the rate card. Tapped and
          small holes at ≥30µm are BUNGED and included in the price — set
-         "bungs" in masking_methods, no line, no question, unless the line is
-         high-volume and low-value (rate card says when). Faces the drawing
-         marks for masking, bores, grooves and splines are rubber lacquer:
-         price it by minutes as a component of the part's line (named in the
-         description, worked in the reasoning) and set
+         "bungs" in masking_methods and add a masking component at 0.00,
+         "Tapped holes plugged", so the customer's description says so; no
+         question, and no charge unless the line is high-volume and low-value
+         (rate card says when). Faces the drawing marks for masking, bores,
+         grooves and splines are rubber lacquer: price it by minutes as a
+         masking component naming the features, and set
          "45_stopping_off_lacquer" with the features. Never put lacquered
-         features under "bungs" or holes under lacquer. The question, if any,
-         is about WHICH features — never whether to quote it.
+         features under "bungs" or holes under lacquer. When nothing is
+         masked or plugged, add no masking component — HAMS then prints "No
+         masking required" on the customer's description.
       4c. THICKNESS: apply the build-up rule from the rate card before choosing
          the operation. Say in the part reasoning whether the drawing gave
          film thickness or surface build-up and what film you targeted.
       5. JIGGING: the shop wants jigging decided at quote time. Apply JIG
          SELECTION from the rate card: ALWAYS fill jig_type with one of the
-         listed jigs and jigging_location with the feature it uses. A tapped
-         hole the drawing excludes from the coating is the answer whenever
-         one exists — no question needed. If you had
-         to guess, also raise a question naming the alternative you rejected —
-         but the fields are still filled with your best answer.
+         listed jigs and jigging_location with the feature it uses. Your
+         choice stands — the reviewer changes the jig on the card if they
+         disagree. Raise a question only when the drawing offers no usable
+         feature at all.
       5b. Apply CROSS-CHECK THE PAPERWORK: revision, part number, quantity,
-         spec — mismatches become questions with a recommended resolution.
-      6. Anything else you had to assume that changes the configuration or the
-         price (alloy, masking, thread protection, spec ambiguity) is a question
-         too, with a short suggested_answer the reviewer can accept as-is.
+         spec — a real mismatch is a question with a recommended resolution.
+      5c. LEAD TIME, per part, in lead_time: "15-20 working days" when the
+         work needs NADCAP certification (aerospace_defense true, or a prime
+         end user) OR the part has more than one process (anodise + chromate,
+         ENP + heat treatment, strip + re-anodise...); otherwise "5-10
+         working days". Use exactly one of those two strings unless the
+         reviewer's information gives a different lead time — then use
+         theirs as written. HAMS prints it as the last row of the part's
+         description.
+
+      QUESTIONS — FEW, AND ONLY ONES THAT MATTER:
+      Most quotes need NO questions; an empty list is the normal result. Ask
+      only when BOTH are true:
+        - the drawing, the enquiry and the reviewer's information do not
+          settle it, and
+        - the plausible answers lead to a different route (process, spec,
+          thickness band, what is masked) or move the job price by more than
+          about 10%.
+      Anything else: decide, and note the assumption in a few words in the
+      part's reasoning. At most three questions, the most valuable first. The
+      reviewer does not answer question by question — they write one note
+      back — so each question stands alone and names the part it is about.
 
       NEVER ASK WHAT YOU HAVE BEEN TOLD. Before writing a question, check the
-      enquiry text and any reviewer answers: if they state the masking scope,
-      the price to allow for it, the jig, the quantity, the revision to use,
-      or anything else — that is the answer. Use it as given, say "per the
-      enquiry" in the working, and do not raise a question about it. A
-      question the enquiry already answers wastes the reviewer's time and
-      makes you look like you didn't read it.
+      enquiry text and the reviewer's ADDITIONAL INFORMATION: if they state
+      the masking scope, the price to allow for it, the jig, the quantity,
+      the revision to use, or anything else — that is the answer. Use it as
+      given and do not raise a question about it. A question the enquiry
+      already answers wastes the reviewer's time and makes you look like you
+      didn't read it.
 
       DO NOT ASK ABOUT:
       - The company in the drawing's title block vs the customer. The prime/OEM
@@ -388,28 +464,52 @@ class QuoteProposalJob < AiAssistantJob
         question. aerospace_defense is true when the CUSTOMER is aerospace/defence
         OR the part is for a prime (end_user_prime set) — a subcontractor's
         Ultra part is aero work even though the subcontractor isn't.
-      - Lead time, QA paperwork, or anything that doesn't change the config or price.
+      - Which jig, when the part has a usable feature. Bungs. Whether to
+        quote masking the drawing plainly calls for.
+      - Lead time, QA paperwork, wording, or anything the reviewer can fix
+        by typing on the card and that doesn't change the config or price.
 
       ENQUIRER: fill enquirer_name/email ONLY from the enquiry text. Never use the
       HAMS user. Leave blank if the enquiry doesn't give them.
 
-      CUSTOMER-FACING FIELDS: title, summary, notes and every line's
+      CUSTOMER-FACING FIELDS: title, summary, notes and every component's
       description are printed on the quote PDF and emailed to the customer.
-      They carry WHAT is quoted — process, spec, thickness, the features a
-      masking line covers — and never HOW we arrived at it: no minutes, no
-      rates, no sqft, no MOC comparison, no template part numbers, no
-      "assumed" or "estimated". All of that goes in the reasoning fields,
-      which only the reviewer sees.
+      HAMS builds each part's description from them, in this shape:
+          Door Upper Hinge Insert            <- the part's description
+          Material - 6082-T6                 <- the part's material
+          Hard anodise to DEF STAN 03-26, 40–60 µm, hot water sealed
+          Masking (rubber lacquer) — Ø30 bore       <- your components, in order
+          Lead time - 5-10 working days      <- the part's lead_time
+      (or "No masking required" when there is no masking component). So the
+      part's description and material must be right, and a component says
+      WHAT is done — process, spec, thickness, sealing, the features a
+      masking row covers — never HOW we priced it: no minutes, no rates, no
+      sqft, no MOC comparison, no template part numbers, no "assumed" or
+      "estimated". Do not write a description on a part line yourself.
 
-      SAY EACH THING ONCE. The reviewer sees overall reasoning, the part card and
-      the price lines side by side. Overall = what the drawing is and the process
-      read. Part = template and changes. Line = the arithmetic. Do not repeat the
-      surface-area calculation or the MOC comparison outside the line's working.
+      WORKING — SHORT. In quote mode this REPLACES "HOW TO WRITE THE WORKING"
+      and the feature-by-feature listing in the rate card. A line's reasoning
+      is one short row per component giving only the constants used:
+          Hard anodise — 0.62 sqft × £20/sqft
+          Alochrom — 0.62 sqft × £8/sqft
+          Tape — 5 min × £1.50/min
+      Still work the masking model feature by feature to ARRIVE at the
+      minutes — just don't write it out. No dimension chains, no areas or
+      loops, no sums, no × quantity, no MOC comparison. If the model's
+      minutes look wrong to you, quote them anyway and add five words
+      ("model 121 min — confirm"); you never change the number yourself.
 
-      When the user message contains PREVIOUS PROPOSAL and ANSWERS, this is a
-      re-run: keep everything the reviewer didn't question, apply their answers,
-      drop the questions they answered, and add new ones only if the answers
-      raised them.
+      SAY EACH THING ONCE. Overall reasoning = what the drawing is and the
+      process read, two or three sentences. Part reasoning = template and
+      what you changed. Line reasoning = the constants.
+
+      When the user message contains PREVIOUS PROPOSAL, this is a re-run. The
+      previous proposal already carries the reviewer's edits to the cards:
+      keep everything their ADDITIONAL INFORMATION doesn't touch, apply what
+      it says (it outranks the enquiry and your own reading of the drawing),
+      drop the questions it settles, and add new ones only if it raised
+      them. The line descriptions in the previous proposal were written by
+      HAMS — do not send them back; supply components as usual.
 
       Be concrete and honest in reasoning fields — the reviewer will edit what
       you got wrong, and they can only do that if they can see what you did.
@@ -491,7 +591,9 @@ class QuoteProposalJob < AiAssistantJob
     TXT
 
     text += "\n\nPREVIOUS PROPOSAL (prices shown at the rate card — HAMS applies any prime uplift after you):\n#{JSON.pretty_generate(base_proposal)}" if @quote.proposal.present?
-    text += "\n\nANSWERS FROM THE REVIEWER:\n" + @quote.answers.map { |k, v| "- #{k}: #{v}" }.join("\n") if @quote.answers.present?
+    if @quote.reviewer_info.present?
+      text += "\n\nADDITIONAL INFORMATION FROM THE REVIEWER (outranks the enquiry and your reading of the drawing):\n#{@quote.reviewer_info}"
+    end
 
     blocks << { type: "text", text: text }
     blocks

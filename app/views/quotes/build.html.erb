@@ -1,9 +1,11 @@
 <%# app/views/quotes/build.html.erb — the quote workbench.
     While the assistant runs: a status panel that polls build.json.
-    Once proposed: an editable form — header, one card per part (config +
-    reasoning + jigging), the price lines, and the assistant's questions.
-    Two submits: "Re-run with answers" (rerun) and "Save quote" (finalise).
-    Every field posts under form[...] so both actions see the same edits. %>
+    Once proposed: an editable form — the assistant box (its questions, one
+    note back to it, Re-run), header, one card per part (fields, jigging and
+    the route its treatments generate), the price lines, and a preview of
+    the quote as the customer will see it.
+    Re-run, Preview and Save all post to finalise (intent=rerun|preview|save);
+    every field posts under form[...] so all three see the same edits. %>
 <% provide :title, "Build #{@quote.display_name}" %>
 <% p = @quote.proposal || {} %>
 <div class="w-full px-6 py-6">
@@ -78,6 +80,8 @@
         </div>
 
       <% else %>
+        <% questions    = @quote.proposal_questions.select { |q| q.is_a?(Hash) && q["question"].present? } %>
+        <% parts_by_key = @quote.proposal_parts.index_by { |pp| pp["key"] } %>
         <%= form_with url: finalise_quote_path(@quote), method: :post, local: true, data: { turbo: false }, id: "workbench-form", class: "space-y-6" do %>
           <%# Customer — proposed by the assistant, confirmed or corrected here %>
           <% matched = @quote.customer || (p["customer_id"].present? ? Organization.find_by(id: p["customer_id"]) : nil) %>
@@ -102,7 +106,7 @@
             <div class="text-sm">
               <% if @quote.proposal_prime %>
                 <span class="inline-flex px-2 py-1 text-xs font-semibold rounded bg-purple-100 text-purple-800">End user: <%= @quote.proposal_prime %> — prime rate ×<%= @quote.prime_uplift %></span>
-                <p class="text-xs text-gray-500 mt-1">Applied by HAMS to every per-piece line below; the working shows the base figure.</p>
+                <p class="text-xs text-gray-500 mt-1">Applied by HAMS to every per-piece line below.</p>
               <% else %>
                 <span class="text-xs text-gray-500">No prime end user detected.</span>
               <% end %>
@@ -111,6 +115,38 @@
           <% if p["reasoning"].present? %>
             <p class="text-sm text-gray-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3"><%= p["reasoning"] %></p>
           <% end %>
+
+          <%# The assistant: its questions (read only), ONE box for whatever the
+              reviewer wants to tell it, and the Re-run button. The note is
+              kept on the quote and sent in full on every run. %>
+          <div class="bg-blue-50 border border-blue-200 rounded-lg p-4">
+            <h3 class="font-semibold text-blue-900 mb-2"><%= questions.any? ? "The assistant needs to know" : "Anything the assistant should know?" %></h3>
+            <% if questions.any? %>
+              <ul class="mb-3 space-y-1 text-sm text-blue-900 list-disc list-inside">
+                <% questions.each do |q| %>
+                  <li><%= q["question"] %><% if q["suggested_answer"].present? %>
+                      <span class="text-blue-700">— suggests: <%= q["suggested_answer"] %></span>
+                      <button type="button" class="ml-1 text-xs px-1.5 py-0.5 rounded bg-white border border-blue-300 text-blue-800 hover:bg-blue-100"
+                              title="Add this answer to the box below" onclick="hamsUseSuggestion(this)"
+                              data-line="<%= "#{q['question']} → #{q['suggested_answer']}" %>">use</button><% end %></li>
+                <% end %>
+              </ul>
+            <% end %>
+            <div class="flex items-start gap-3">
+              <%= text_area_tag "additional_info", @quote.reviewer_info, rows: 3, id: "additional-info",
+                  class: "border border-blue-300 rounded px-2 py-1 w-full text-sm bg-white",
+                  placeholder: "Answer in your own words, or add what it missed — e.g. mask the Ø30 bore; quote 50 and 100 off; 15µm not 25" %>
+              <button type="submit" name="intent" value="rerun" formnovalidate
+                      class="whitespace-nowrap bg-blue-600 hover:bg-blue-800 text-white font-bold py-2 px-4 rounded" data-disable-with="Re-running…">
+                Re-run
+              </button>
+            </div>
+            <p class="text-xs text-blue-700 mt-2">
+              Re-run when something that picks the route or the rate changes: an answer here, material, specification, thickness, process type, the customer, the minimum per piece, a missing part.
+              It starts from the cards as they are now and rewrites the prices and the line descriptions. Typing a price, quantity, description or jig needs no re-run — just Save. This note is kept between runs.
+            </p>
+          </div>
+
           <%# Header %>
           <div class="bg-white shadow rounded-lg p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
             <div class="md:col-span-2">
@@ -136,68 +172,15 @@
             <div>
               <label class="block text-xs font-medium text-gray-500">Minimum per piece £ <span class="font-normal">— floor under any part's each price (rate card £<%= '%.2f' % Quote::MINIMUM_PER_PIECE_DEFAULT %>)</span></label>
               <%= number_field_tag "form[minimum_per_piece]", ("%.2f" % @quote.minimum_per_piece), step: 0.01, min: 0, class: "border border-gray-300 rounded px-2 py-1 w-32 text-sm text-right" %>
-              <p class="text-xs text-gray-500 mt-1">Applied by HAMS to the assistant's figures on every run. Change it and Re-run to re-price; prices you type below are never raised to it.</p>
+              <p class="text-xs text-gray-500 mt-1">Change it and Re-run to re-price; prices you type below are never raised to it.</p>
             </div>
           </div>
-
-          <%# What needs the assistant and what doesn't %>
-          <details class="bg-white shadow rounded-lg">
-            <summary class="px-4 py-3 text-sm font-medium text-gray-700 cursor-pointer">When to Re-run, when to just Save</summary>
-            <div class="px-4 pb-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-gray-700">
-              <div>
-                <p class="font-semibold text-gray-900 mb-1">Re-run with answers — the assistant re-reads the drawing and re-prices</p>
-                <ul class="list-disc pl-4 space-y-0.5">
-                  <li>Answering its questions</li>
-                  <li>Changing material, specification, thickness or process type — these pick the template and the rate</li>
-                  <li>Correcting the customer (template parts are looked up per customer) or the ITAR drawing description</li>
-                  <li>Changing the minimum per piece and wanting the prices to follow</li>
-                  <li>A part is missing, or the wrong drawing is on a part</li>
-                </ul>
-                <p class="mt-1 text-gray-500">It starts from what's on the cards now — your text edits carry over — but it may change any price you've typed.</p>
-              </div>
-              <div>
-                <p class="font-semibold text-gray-900 mb-1">Just Save — no assistant, exactly what the cards say</p>
-                <ul class="list-disc pl-4 space-y-0.5">
-                  <li>Typing a unit price, quantity or line description</li>
-                  <li>Each price override, jig type, jigging location</li>
-                  <li>Dropping a line or leaving a part out</li>
-                  <li>Title, summary, notes, enquirer, customer name</li>
-                </ul>
-                <p class="mt-1 text-gray-500">After Save, <strong>Edit</strong> on the quote page changes lines and prices by hand at any stage — draft, sent, even won — without the assistant.</p>
-              </div>
-            </div>
-          </details>
-
-          <%# Questions %>
-          <% if @quote.proposal_questions.any? %>
-            <div class="bg-blue-50 border border-blue-200 rounded-lg p-4">
-              <h3 class="font-semibold text-blue-900 mb-2">The assistant needs to know</h3>
-              <div class="space-y-3">
-                <% @quote.proposal_questions.each do |q| %>
-                  <div>
-                    <label class="block text-sm font-medium text-blue-900"><%= q["question"] %></label>
-                    <div class="flex items-center gap-2 mt-1">
-                      <%= text_field_tag "answers[#{q['key']}]", @quote.answers[q["key"]],
-                          id: "ans_#{q['key'].to_s.parameterize}",
-                          class: "border border-blue-300 rounded px-2 py-1 w-full text-sm bg-white", placeholder: "your answer" %>
-                      <% if q["suggested_answer"].present? %>
-                        <button type="button" class="text-xs whitespace-nowrap px-2 py-1 rounded bg-white border border-blue-300 text-blue-800 hover:bg-blue-100"
-                                title="Use the assistant's suggestion"
-                                onclick="document.getElementById('ans_<%= q['key'].to_s.parameterize %>').value = this.dataset.s"
-                                data-s="<%= q['suggested_answer'] %>">↳ <%= q["suggested_answer"].truncate(40) %></button>
-                      <% end %>
-                    </div>
-                  </div>
-                <% end %>
-              </div>
-              <p class="text-xs text-blue-700 mt-3"><strong>Answers only reach the assistant via Re-run</strong> — it rewrites the cards below from them, then you review and Save. If you'd rather, skip the questions and edit the cards yourself; Save uses whatever the cards say.</p>
-            </div>
-          <% end %>
 
           <%# Parts %>
           <% @quote.proposal_parts.each do |part| %>
             <% k = part["key"] %>
             <% existing = part["existing_part_id"].present? ? Part.find_by(id: part["existing_part_id"]) : nil %>
+            <% route = @quote.proposal_route(part) %>
             <div class="bg-white shadow rounded-lg overflow-hidden">
               <div class="px-4 py-3 bg-gray-50 border-b border-gray-200 flex justify-between items-center">
                 <h3 class="font-semibold text-gray-900">
@@ -247,7 +230,7 @@
                   </div>
 
                   <div class="col-span-2 border-t border-gray-100 pt-3 grid grid-cols-2 gap-3">
-                    <div class="col-span-2">
+                    <div>
                       <label class="block text-xs font-medium text-gray-700">Jigging location <span class="text-red-600">*</span> <span class="font-normal text-gray-500">— where it hangs, which surfaces may carry a mark</span></label>
                       <%= text_field_tag "form[parts][#{k}][jigging_location]", part["jigging_location"], required: existing.nil?,
                           class: "border border-gray-300 rounded px-2 py-1 w-full text-sm", placeholder: "e.g. M6 tapped hole on the boss; no contact on the sealing face" %>
@@ -257,36 +240,45 @@
                       <% jigs = OperationLibrary::JigUnjig::JIG_TYPES.to_a %>
                       <% jigs = [part["jig_type"]] + jigs if part["jig_type"].present? && !jigs.include?(part["jig_type"]) %>
                       <%= select_tag "form[parts][#{k}][jig_type]", options_for_select([["— choose —", ""]] + jigs.map { |j| [j, j] }, part["jig_type"]),
-                          class: "border border-gray-300 rounded px-2 py-1 w-full text-sm", title: "Applied to every treatment that doesn't already name a jig" %>
-                    </div>
-                    <div class="text-xs text-gray-500 self-end pb-1">
-                      <% dims = part["dimensions_mm"] || {} %>
-                      <% if dims.values.compact.any? %>Bounding box <%= [dims["l"], dims["w"], dims["h"]].compact.join(" × ") %> mm<% end %>
-                      <% if part["surface_area_sqft"] %> · <%= part["surface_area_sqft"] %> sqft<% end %>
+                          class: "border border-gray-300 rounded px-2 py-1 w-full text-sm", title: "Changing it here sets the jig on every treatment" %>
                     </div>
                   </div>
 
-                  <div class="col-span-2">
-                    <details>
-                      <summary class="text-xs font-medium text-gray-700 cursor-pointer">Treatments (operation_selection) — <%= Array(part["treatments"]).map { |t| t["type"] }.compact.join(", ").presence || "none" %><%= " · from template #{part['template_part_id'][0, 8]}…" if part["template_part_id"].present? %></summary>
-                      <%= text_area_tag "form[parts][#{k}][treatments]", JSON.pretty_generate(Array(part["treatments"])), rows: 12,
-                          class: "mt-1 border border-gray-300 rounded px-2 py-1 w-full font-mono text-xs", disabled: existing.present? %>
+                  <%# The route these treatments generate — from the operation
+                      library, the same list the part page's route check shows. %>
+                  <div class="col-span-2 border-t border-gray-100 pt-3">
+                    <% if route.present? %>
+                      <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">
+                        Route (<%= route.length %> operations)
+                        <span class="normal-case font-normal tracking-normal text-gray-400">— <%= existing ? "the part as it is in HAMS" : "generated from the operation library, not written by the assistant" %></span>
+                      </p>
+                      <ol class="text-xs space-y-1 list-decimal list-inside text-gray-700 sm:columns-2 gap-8">
+                        <% route.each do |o| %><li title="<%= o["text"] %>"><%= o["name"] %></li><% end %>
+                      </ol>
+                    <% else %>
+                      <p class="text-sm text-amber-800 bg-amber-50 border border-amber-300 rounded px-3 py-2">
+                        These treatments don't generate a route. Open the configuration detail below and check them, or tell the assistant what the process should be and Re-run.
+                      </p>
+                    <% end %>
+                    <details class="mt-2">
+                      <summary class="text-xs text-gray-500 cursor-pointer select-none">Configuration detail — <%= Array(part["treatments"]).map { |t| t["type"] }.compact.join(", ").presence || "no treatments" %><%= " · from template #{part['template_part_id'][0, 8]}…" if part["template_part_id"].present? %></summary>
+                      <% if part["reasoning"].present? %><p class="mt-1 text-xs text-gray-600"><%= part["reasoning"] %></p><% end %>
                       <% if part["template_part_id"].present? %>
                         <%= link_to "Open template part", part_path(part["template_part_id"]), target: "_blank", class: "text-xs text-blue-600" %>
                       <% end %>
+                      <%= text_area_tag "form[parts][#{k}][treatments]", JSON.pretty_generate(Array(part["treatments"])), rows: 12,
+                          class: "mt-1 border border-gray-300 rounded px-2 py-1 w-full font-mono text-xs", disabled: existing.present? %>
+                      <p class="text-xs text-gray-400">Treatments as they will be saved on the part. Edits here are saved as typed; the route above is redrawn on the next Re-run.</p>
                     </details>
                   </div>
                 </div>
-                <% if part["reasoning"].present? %>
-                  <p class="mt-3 text-xs text-gray-600 border-t border-gray-100 pt-2"><span class="font-medium text-gray-700">Configuration:</span> <%= part["reasoning"] %></p>
-                <% end %>
               </div>
             </div>
           <% end %>
 
           <%# Lines %>
           <div class="bg-white shadow rounded-lg overflow-hidden">
-            <div class="px-4 py-3 bg-gray-50 border-b border-gray-200"><h3 class="font-semibold text-gray-900">Price lines</h3></div>
+            <div class="px-4 py-3 bg-gray-50 border-b border-gray-200"><h3 class="font-semibold text-gray-900">Price lines <span class="text-xs font-normal text-gray-500">— the description is what the customer reads; edit it freely</span></h3></div>
             <table class="min-w-full divide-y divide-gray-200">
               <thead class="bg-gray-50">
                 <tr>
@@ -294,22 +286,30 @@
                   <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Description</th>
                   <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">Qty</th>
                   <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">Unit £</th>
-                  <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Working</th>
+                  <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Priced from</th>
                   <th class="px-3 py-2"></th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-200">
                 <% @quote.proposal_lines.each_with_index do |l, i| %>
+                  <% lp   = parts_by_key[l["part_key"]] %>
+                  <% dims = ((lp && lp["dimensions_mm"]) || {}).values_at("l", "w", "h").compact %>
                   <tr>
                     <td class="px-3 py-2 align-top">
                       <%= hidden_field_tag "form[lines][#{i}][position]", i %>
                       <%= select_tag "form[lines][#{i}][part_key]", options_for_select([["— MOC / no part —", ""]] + @quote.proposal_parts.map { |pp| ["#{pp['part_number']}-#{pp['part_issue']}", pp["key"]] }, l["part_key"].to_s),
                           class: "border border-gray-300 rounded px-1 py-1 text-xs", onchange: "hamsQuoteTotal()", data: { part_key: i } %>
                     </td>
-                    <td class="px-3 py-2 align-top"><%= text_area_tag "form[lines][#{i}][description]", l["description"], rows: 4, class: "border border-gray-300 rounded px-2 py-1 w-full min-w-[24rem] text-sm" %></td>
+                    <td class="px-3 py-2 align-top"><%= text_area_tag "form[lines][#{i}][description]", l["description"], rows: [l["description"].to_s.lines.count + 1, 3].max, class: "border border-gray-300 rounded px-2 py-1 w-full min-w-[24rem] text-sm" %></td>
                     <td class="px-3 py-2 align-top"><%= number_field_tag "form[lines][#{i}][quantity]", l["quantity"], min: 1, class: "border border-gray-300 rounded px-2 py-1 w-20 text-sm text-right", oninput: "hamsQuoteTotal()", data: { qty: i } %></td>
                     <td class="px-3 py-2 align-top"><%= number_field_tag "form[lines][#{i}][unit_amount]", l["unit_amount"], step: 0.01, min: 0, class: "border border-gray-300 rounded px-2 py-1 w-24 text-sm text-right", oninput: "hamsQuoteTotal()", data: { unit: i } %></td>
-                    <td class="px-3 py-2 align-top text-xs text-gray-600 whitespace-pre-line min-w-[20rem]"><%= l["reasoning"] %><%= hidden_field_tag "form[lines][#{i}][reasoning]", l["reasoning"] %><%= hidden_field_tag "form[lines][#{i}][components]", Array(l["components"]).to_json %></td>
+                    <td class="px-3 py-2 align-top text-xs text-gray-600 min-w-[16rem]">
+                      <% if lp && (dims.any? || lp["surface_area_sqft"]) %>
+                        <div class="font-medium text-gray-800"><%= "#{dims.join(' × ')} mm" if dims.any? %><%= " → " if dims.any? && lp["surface_area_sqft"] %><%= "#{lp['surface_area_sqft']} sqft" if lp["surface_area_sqft"] %></div>
+                      <% end %>
+                      <div class="whitespace-pre-line"><%= l["reasoning"] %></div>
+                      <%= hidden_field_tag "form[lines][#{i}][reasoning]", l["reasoning"] %><%= hidden_field_tag "form[lines][#{i}][components]", Array(l["components"]).to_json %>
+                    </td>
                     <td class="px-3 py-2 align-top"><label class="text-xs text-gray-500 inline-flex items-center gap-1"><%= check_box_tag "form[lines][#{i}][skip]", "1", false, class: "rounded border-gray-300", onchange: "hamsQuoteTotal()", data: { skip: i } %> drop</label></td>
                   </tr>
                 <% end %>
@@ -352,24 +352,70 @@
                 });
               }
               document.addEventListener('DOMContentLoaded', hamsQuoteTotal);
+
+              // A question's suggested answer -> a line in the one note box.
+              function hamsUseSuggestion(btn) {
+                var box = document.getElementById('additional-info');
+                box.value = (box.value.trim() ? box.value.replace(/\s+$/, '') + '\n' : '') + btn.dataset.line;
+                box.focus();
+              }
+
+              // Preview: post the form AS IT STANDS to finalise with
+              // intent=preview (same action, so the form's own CSRF token is
+              // valid) and show the returned quote page in the frame. Nothing
+              // is saved.
+              function hamsQuotePreview() {
+                var form  = document.getElementById('workbench-form');
+                var panel = document.getElementById('quote-preview');
+                var frame = document.getElementById('quote-preview-frame');
+                var note  = document.getElementById('quote-preview-note');
+                var data  = new FormData(form);
+                data.set('intent', 'preview');
+                panel.classList.remove('hidden');
+                note.textContent = 'Building the preview…';
+                fetch(form.action, { method: 'POST', body: data, credentials: 'same-origin', headers: { 'Accept': 'text/html' } })
+                  .then(function (r) { return r.text().then(function (t) { if (!r.ok) throw new Error(t.slice(0, 300)); return t; }); })
+                  .then(function (html) {
+                    frame.onload = function () {
+                      try { frame.style.height = (frame.contentDocument.documentElement.scrollHeight + 24) + 'px'; } catch (e) {}
+                    };
+                    frame.srcdoc = html;
+                    note.textContent = 'As the cards stand now — not saved. Press Preview again after an edit.';
+                    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  })
+                  .catch(function (e) { note.textContent = 'Preview failed: ' + e.message; });
+              }
             </script>
           </div>
 
           <div class="flex justify-between items-center">
             <p class="text-xs text-gray-500">Save creates the part(s) from the cards above, with the drawings attached, and the quote as a draft. Nothing is emailed until you press Send on the saved quote.</p>
             <div class="flex space-x-2">
-              <%# Both buttons post to finalise: Rails' per-form CSRF token is bound to
-                  the form's action, so a formaction pointing elsewhere gets a 422. %>
-              <button type="submit" name="intent" value="rerun" formnovalidate
-                      class="bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold py-2 px-4 rounded" data-disable-with="Re-running…">
-                Re-run with answers
+              <button type="button" onclick="hamsQuotePreview()" class="bg-white hover:bg-gray-100 border border-gray-300 text-gray-800 font-bold py-2 px-4 rounded">
+                Preview quote
               </button>
+              <%# Save and Re-run (in the assistant box) both post to finalise:
+                  Rails' per-form CSRF token is bound to the form's action, so
+                  a formaction pointing elsewhere gets a 422. %>
               <button type="submit" name="intent" value="save" class="bg-blue-600 hover:bg-blue-800 text-white font-bold py-2 px-4 rounded" data-disable-with="Saving…">
                 Save quote
               </button>
             </div>
           </div>
         <% end %>
+
+        <%# What the customer will see: quotes/pdf rendered as a page, from the
+            form as it stands (quotes#preview via finalise). %>
+        <div id="quote-preview" class="hidden mt-6 bg-white shadow rounded-lg overflow-hidden">
+          <div class="px-4 py-3 bg-gray-50 border-b border-gray-200 flex justify-between items-center">
+            <h3 class="font-semibold text-gray-900">Quote preview <span class="text-xs font-normal text-gray-500">— what the customer will see on the PDF</span></h3>
+            <div class="flex items-center gap-3">
+              <span id="quote-preview-note" class="text-xs text-gray-500"></span>
+              <button type="button" onclick="document.getElementById('quote-preview').classList.add('hidden')" class="text-xs text-blue-600 hover:text-blue-900">hide</button>
+            </div>
+          </div>
+          <iframe id="quote-preview-frame" title="Quote preview" class="w-full bg-white" style="height: 1000px; border: 0;"></iframe>
+        </div>
       <% end %>
     </div>
   </div>
